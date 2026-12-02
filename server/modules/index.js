@@ -8,6 +8,7 @@ module.exports = [
   require('./meetings'),
   require('./invoices'),
   require('./dues'),
+  require('./insurance'),
   require('./projects'),
   require('./threads'),
   require('./parking'),

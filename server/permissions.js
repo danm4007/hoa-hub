@@ -39,6 +39,12 @@ const DEFAULTS = {
   'dues.report': FIN, // upload the delinquency report
   'dues.note': ['board', 'manager', 'bookkeeper', 'attorney'], // log a reminder, call, payment
   'dues.decide': ['board'], // payment plans, attorney referral, holds
+  // Insurance
+  'insurance.view': ['owner', 'board', 'manager', 'bookkeeper', 'attorney'], // the HOA's own policies
+  'insurance.manage': STAFF, // add and renew HOA policies and vendor certificates
+  'insurance.owners': STAFF, // see every home's policy (owners never see each other's)
+  'insurance.vendors': FIN, // vendor certificates of insurance
+  'insurance.upload_own': ['owner'], // upload the policy for their own home
   // Parking
   'parking.request': ['owner', 'tenant'],
   'parking.manage': STAFF,
