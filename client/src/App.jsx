@@ -6,6 +6,7 @@ import Home from './pages/Home';
 import { MeetingsList, MeetingNew, MeetingDetail, NoticeProof, Announcement } from './pages/Meetings';
 import { InvoicesList, InvoiceNew, InvoiceDetail } from './pages/Invoices';
 import { DuesHome, DuesNew, DuesAccount } from './pages/Dues';
+import { InsuranceHome, InsuranceHomeDetail, PolicyForm, VendorForm } from './pages/Insurance';
 import { ProjectsList, ProjectNew, ProjectDetail } from './pages/Projects';
 import { ThreadsList, ThreadNew, ThreadDetail } from './pages/Threads';
 import Parking from './pages/Parking';
@@ -114,6 +115,12 @@ function HoaShell() {
             <Route path="dues" element={<DuesHome />} />
             <Route path="dues/new" element={<DuesNew />} />
             <Route path="dues/account/:unit" element={<DuesAccount />} />
+          </>}
+          {has('insurance') && <>
+            <Route path="insurance" element={<InsuranceHome />} />
+            <Route path="insurance/policy" element={<PolicyForm />} />
+            <Route path="insurance/vendor" element={<VendorForm />} />
+            <Route path="insurance/home/:unitId" element={<InsuranceHomeDetail />} />
           </>}
           {has('projects') && <>
             <Route path="projects" element={<ProjectsList />} />

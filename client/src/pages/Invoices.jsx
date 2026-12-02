@@ -105,6 +105,11 @@ export function InvoiceDetail() {
         {i.paidRef && <div className="sub mt">Paid {fmtDateTimeYear(i.paidAt, tz)} · {i.paidRef}</div>}
         {i.postedAt && <div className="sub">Entered in the books {fmtDateTimeYear(i.postedAt, tz)}</div>}
       </div>
+      {data.vendorInsurance && data.vendorInsurance.status !== 'current' && (
+        <div className={data.vendorInsurance.status === 'expired' ? 'err mt' : 'note mt'} role="status">
+          {i.vendor}'s insurance certificate {data.vendorInsurance.status === 'expired' ? 'expired' : 'expires'} {fmtDate(data.vendorInsurance.endsOn)}. <Link to={`${base}/insurance?tab=vendors`}>Vendor certificates</Link>
+        </div>
+      )}
       <Label>Approval trail</Label>
       <div className="card stack" style={{ gap: 12 }}>
         {data.events.map((e, k) => (
