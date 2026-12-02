@@ -156,6 +156,8 @@ module.exports = {
         canApprove: req.can('invoices.approve') && inv.status === 'pending' && !acted,
         canPay: req.can('invoices.pay') && inv.status === 'approved',
         canPost: req.can('invoices.post') && ['approved', 'paid'].includes(inv.status) && !inv.posted_at,
+        vendorInsurance: inv.kind !== 'payment' && req.a.enabled.includes('insurance') && req.can('insurance.vendors')
+          ? await require('../insurance').vendorCoverage(req.a.id, req.a.timezone, inv.vendor) : null,
       });
     }));
 

@@ -118,6 +118,7 @@ export function Settings() {
     guestMaxDays: data.parking.guestMaxDays, residentMonths: data.parking.residentMonths, ownersSeeQuotes: data.projects.ownersSeeQuotes,
     modules: data.modules.filter((m) => m.enabled).map((m) => m.key),
     duesUrl: (data.dues && data.dues.paymentUrl) || '', duesLabel: (data.dues && data.dues.paymentLabel) || 'Pay HOA dues',
+    insRequired: !!(data.insurance && data.insurance.ownersRequired), insRequirement: (data.insurance && data.insurance.requirement) || '',
   };
   const set = (k, v) => setF({ ...s, [k]: v });
   const save = (extra = {}) => a.run(async () => {
@@ -127,6 +128,7 @@ export function Settings() {
       parking: { guestMaxDays: s.guestMaxDays, residentMonths: s.residentMonths, ...extra.parking },
       projects: { ownersSeeQuotes: s.ownersSeeQuotes },
       dues: { paymentUrl: s.duesUrl.trim(), paymentLabel: s.duesLabel },
+      insurance: { ownersRequired: s.insRequired, requirement: s.insRequirement },
     });
     toast('Settings saved.'); setF(null); await reload(); h.reloadContext();
   });
@@ -167,6 +169,13 @@ export function Settings() {
           <input className="in" type="url" inputMode="url" placeholder="https://" value={s.duesUrl} onChange={(e) => set('duesUrl', e.target.value)} />
         </Field>
         <Field label="Button text"><input className="in" value={s.duesLabel} onChange={(e) => set('duesLabel', e.target.value)} /></Field>
+      </div>
+      <Label>Insurance</Label>
+      <div className="card">
+        <label className="check" style={{ marginTop: 0 }}><input type="checkbox" checked={s.insRequired} onChange={(e) => set('insRequired', e.target.checked)} /><span>Owners must keep a current home insurance policy on file (they get reminders, and the board sees which homes are missing one)</span></label>
+        <Field label="What owners must carry" hint="Shown to owners when they upload. Copy it from your declaration or rules, so it matches your documents.">
+          <textarea className="in" value={s.insRequirement} onChange={(e) => set('insRequirement', e.target.value)} placeholder="e.g. A homeowners policy covering the full replacement cost of your townhome, with the HOA listed as additional interest" />
+        </Field>
       </div>
       <Label>Features</Label>
       <div className="card">
@@ -245,6 +254,9 @@ const ACTION_LABELS = {
   'thread.create': 'Started a thread', 'thread.decision': 'Recorded a decision', 'thread.access': 'Changed thread access', 'thread.archive': 'Archived a thread',
   'parking.request': 'Requested a parking pass', 'parking.issue': 'Issued a parking pass', 'parking.deny': 'Denied a parking pass', 'parking.revoke': 'Revoked a parking pass',
   'records.folder.create': 'Created a folder', 'email.test': 'Sent a test email',
+  'insurance.policy.add': 'Added an HOA insurance policy', 'insurance.policy.renew': 'Added an HOA policy renewal', 'insurance.policy.update': 'Edited an HOA insurance policy', 'insurance.policy.remove': 'Removed an HOA insurance policy',
+  'insurance.owner.upload': 'Uploaded a home insurance policy', 'insurance.owner.reject': 'Asked an owner for a new policy copy', 'insurance.owner.request': 'Asked owners to upload their policies', 'insurance.export': 'Downloaded the owner insurance list',
+  'insurance.vendor.add': 'Added a vendor insurance certificate', 'insurance.vendor.remove': 'Removed a vendor insurance certificate',
 };
 
 export function Activity() {
