@@ -8,6 +8,12 @@ const db = require('./db');
 const modules = require('./modules');
 const core = require('./core');
 
+// Scripts only from this site; the Inter font from Google Fonts; nothing may frame the app.
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob:", "connect-src 'self'", "manifest-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'",
+].join('; ');
+
 async function main() {
   const applied = await db.migrate(modules);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
@@ -22,6 +28,10 @@ async function main() {
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     // A private, invitation-only portal: keep every page out of search results.
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    // Once a browser has reached the site over HTTPS, it uses HTTPS from then on (this host only).
+    if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    // The app's pages may run only the app's own scripts. Uploaded files (under /api) are left alone so PDFs still open.
+    if (!req.path.startsWith('/api/')) res.setHeader('Content-Security-Policy', CSP);
     next();
   });
 

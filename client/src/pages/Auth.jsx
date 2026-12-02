@@ -40,8 +40,46 @@ export function Login() {
           <button type="button" className="linkbtn" onClick={() => { setForgot(!forgot); setSent(false); a.setError(null); }}>{forgot ? 'Back to sign in' : 'Forgot password?'}</button>
         </p>
       </form>
-      <p className="sub mt" style={{ textAlign: 'center' }}>New here? Use the invitation link your board sent you.</p>
+      <AskForInvite />
     </div>
+  );
+}
+
+// For residents who never got (or lost) their invitation: sends a request to the board, who decide.
+function AskForInvite() {
+  const [canAsk, setCanAsk] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [done, setDone] = useState(false);
+  const [f, setF] = useState({ name: '', email: '', home: '', note: '', website: '' });
+  const a = useAction();
+  useEffect(() => { api.get('/api/auth/setup').then((r) => setCanAsk(!!r.accessRequests)).catch(() => {}); }, []);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const submit = (e) => { e.preventDefault(); a.run(async () => { await api.post('/api/auth/access-request', f); setDone(true); }); };
+  if (done) return <div className="note mt">Sent to the board. Once they confirm you live in the community, they'll email you an invitation link.</div>;
+  if (!canAsk) return <p className="sub mt" style={{ textAlign: 'center' }}>New here? Use the invitation link your board sent you. If you don't have one, contact your board.</p>;
+  if (!open) {
+    return (
+      <p className="sub mt" style={{ textAlign: 'center' }}>
+        New here? Use the invitation link your board sent you.<br />
+        <button type="button" className="linkbtn" onClick={() => setOpen(true)}>Need an invitation?</button>
+      </p>
+    );
+  }
+  return (
+    <form onSubmit={submit} className="card mt">
+      <h2 style={{ fontSize: 18 }}>Ask the board for an invitation</h2>
+      <p className="sub" style={{ marginTop: 0 }}>The board checks that you live in the community, then emails you an invitation link.</p>
+      <Field label="Your name"><input className="in" autoComplete="name" required value={f.name} onChange={set('name')} /></Field>
+      <Field label="Email"><input className="in" type="email" autoComplete="email" required value={f.email} onChange={set('email')} /></Field>
+      <Field label="Your home or unit"><input className="in" required value={f.home} onChange={set('home')} placeholder="e.g. Unit 112 or 45 Palm Way" /></Field>
+      <Field label="Anything the board should know (optional)"><input className="in" value={f.note} onChange={set('note')} placeholder="e.g. Owner since March; I'm renting from the owner" /></Field>
+      <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
+        <label>Website<input tabIndex={-1} autoComplete="off" value={f.website} onChange={set('website')} /></label>
+      </div>
+      <ErrorBox error={a.error} />
+      <button className="btn block mt" disabled={a.busy}>Send request</button>
+      <p className="sub mt" style={{ textAlign: 'center' }}><button type="button" className="linkbtn" onClick={() => setOpen(false)}>Cancel</button></p>
+    </form>
   );
 }
 
