@@ -93,7 +93,36 @@ function buildAuthRouter(modules) {
 
   r.get('/setup', wrap(async (req, res) => {
     const c = await db.one('SELECT COUNT(*) AS n FROM users');
-    res.json({ needed: c.n === 0 });
+    const hoas = await db.one('SELECT COUNT(*) AS n FROM associations');
+    res.json({ needed: c.n === 0, accessRequests: hoas.n === 1 });
+  }));
+
+  // Someone without an invitation asks the board for one. The board still decides and sends the invitation.
+  const recentAsks = new Map();
+  r.post('/access-request', wrap(async (req, res) => {
+    if (String(req.body.website || '')) return res.json({ ok: true }); // filled in by bots only
+    const now = Date.now();
+    const mine = (recentAsks.get(req.ip) || []).filter((t) => now - t < 3600e3);
+    const all = [...recentAsks.values()].flat().filter((t) => now - t < 86400e3);
+    if (mine.length >= 3 || all.length >= 40) fail(429, 'Too many requests. Please try again later or contact your board directly.');
+    mine.push(now); recentAsks.set(req.ip, mine);
+    const hoas = await db.q('SELECT id, name FROM associations LIMIT 2');
+    if (hoas.length !== 1) fail(400, 'Please contact your board directly for an invitation.');
+    const a = hoas[0];
+    const name = str(req.body.name, 120, { required: true, label: 'Your name' });
+    const email = str(req.body.email, 190, { required: true, label: 'Email' }).toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Enter a valid email.');
+    const home = str(req.body.home, 120, { required: true, label: 'Your home or unit' });
+    const note = str(req.body.note, 500);
+    const title = `Invitation request: ${name}, ${home}`;
+    const body = `${email}${note ? ` · ${note}` : ''}`;
+    await L.notifyRoles(a.id, ['board'], title, '/members', body);
+    const board = await db.q(`SELECT DISTINCT u.email FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.association_id=? AND m.active=1 AND m.role='board'`, [a.id]);
+    for (const b of board) {
+      await L.sendEmail(a.id, b.email, `${a.name}: ${title}`, `${name} asked for an invitation to ${config.appName}.\n\nHome: ${home}\nEmail: ${email}${note ? `\nNote: ${note}` : ''}\n\nIf they live in the community, invite them from People & access:\n${config.baseUrl}/a/${a.id}/members\n\nIf you don't recognize them, ignore this.`);
+    }
+    await db.q('INSERT INTO audit_log (association_id, user_id, action, details) VALUES (?,?,?,?)', [a.id, null, 'access.request', JSON.stringify({ name, email, home })]);
+    res.json({ ok: true });
   }));
 
   // First run: creates the first HOA and its first board admin. Only works on an empty install.

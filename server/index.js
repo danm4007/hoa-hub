@@ -8,6 +8,12 @@ const db = require('./db');
 const modules = require('./modules');
 const core = require('./core');
 
+// Scripts only from this site; the Inter font from Google Fonts; nothing may frame the app.
+const CSP = [
+  "default-src 'self'", "script-src 'self'", "style-src 'self' https://fonts.googleapis.com", "font-src 'self' https://fonts.gstatic.com",
+  "img-src 'self' data: blob:", "connect-src 'self'", "manifest-src 'self'", "object-src 'none'", "base-uri 'self'", "form-action 'self'", "frame-ancestors 'self'",
+].join('; ');
+
 async function main() {
   const applied = await db.migrate(modules);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
@@ -20,8 +26,17 @@ async function main() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    // A private, invitation-only portal: keep every page out of search results.
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    // Once a browser has reached the site over HTTPS, it uses HTTPS from then on (this host only).
+    if (req.secure) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+    // The app's pages may run only the app's own scripts. Uploaded files (under /api) are left alone so PDFs still open.
+    if (!req.path.startsWith('/api/')) res.setHeader('Content-Security-Policy', CSP);
     next();
   });
+
+  // Crawlers may read pages (so they see the noindex above) but have no reason to touch the API.
+  app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /api/\n'));
 
   const store = new MySQLStore({ createDatabaseTable: true, clearExpired: true, expiration: 1000 * 60 * 60 * 24 * 30 }, db.pool);
   app.use(session({
@@ -93,6 +108,8 @@ async function main() {
       index: false,
       setHeaders: (res, file) => res.setHeader('Cache-Control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache'),
     }));
+    // Addresses that look like files (sitemap.xml, wp-login.php ...) and don't exist get a real 404, not the app.
+    app.get(/\.(xml|txt|php\d?|aspx?|jsp|cgi|env|ini|bak|sql|zip|gz|ya?ml|json|js|mjs|css|map|html?|png|jpe?g|gif|webp|svg|ico|pdf)$/i, (req, res) => res.status(404).type('text/plain').send('Not found'));
     app.get('*', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(dist, 'index.html')); });
   }
 

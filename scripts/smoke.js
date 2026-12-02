@@ -33,6 +33,33 @@ function client() {
   assert(r.data.me.perms['invoices.approve'] && r.data.me.isAdmin, 'board perms');
   console.log('modules:', r.data.modules.map((m) => m.key).join(','));
 
+  // Public pages: robots.txt, 404 for missing files, security headers, noindex
+  let h = await fetch(BASE + '/robots.txt');
+  assert(h.status === 200 && h.headers.get('content-type').startsWith('text/plain') && (await h.text()).includes('User-agent: *'), 'robots.txt');
+  h = await fetch(BASE + '/sitemap.xml');
+  assert(h.status === 404, 'sitemap 404');
+  h = await fetch(BASE + '/login');
+  const csp = h.headers.get('content-security-policy') || '';
+  assert(h.status === 200 && csp.includes("script-src 'self'") && csp.includes("object-src 'none'") && h.headers.get('x-robots-tag') === 'noindex, nofollow' && !h.headers.get('strict-transport-security'), 'login headers ' + csp);
+  h = await fetch(BASE + '/login', { headers: { 'x-forwarded-proto': 'https' } });
+  assert(h.headers.get('strict-transport-security') === 'max-age=15552000', 'HSTS over https');
+
+  // Someone without an invitation asks the board for one
+  const visitor = client();
+  r = await visitor.get('/api/auth/setup');
+  assert(r.data.accessRequests === true && r.data.needed === false, 'access requests open');
+  r = await visitor.post('/api/auth/access-request', { name: 'Sam Resident', email: 'sam@example.com', home: '' });
+  assert(r.status === 400, 'home required');
+  r = await visitor.post('/api/auth/access-request', { name: 'Bot', email: 'bot@example.com', home: 'x', website: 'http://spam' });
+  assert(r.data.ok, 'honeypot answered quietly');
+  r = await visitor.post('/api/auth/access-request', { name: 'Sam Resident', email: 'sam@example.com', home: 'Unit 77', note: 'Bought in October' });
+  assert(r.data.ok, 'access request ' + JSON.stringify(r.data));
+  r = await board.get(`${A}/home`);
+  assert(r.data.notifications.filter((n) => /Invitation request/.test(n.title)).length === 1 && r.data.notifications.some((n) => n.title === 'Invitation request: Sam Resident, Unit 77'), 'board told once (not for the bot)');
+  r = await visitor.post('/api/auth/access-request', { name: 'Sam Resident', email: 'sam@example.com', home: 'Unit 77' });
+  r = await visitor.post('/api/auth/access-request', { name: 'Sam Resident', email: 'sam@example.com', home: 'Unit 77' });
+  assert(r.status === 429, 'rate limited ' + r.status);
+
   // Invite a second director, manager, attorney, owner, tenant
   const invite = async (body) => { const x = await board.post(`${A}/members/invite`, body); assert(x.data.ok, 'invite ' + JSON.stringify(x.data)); return x.data.link.split('/invite/')[1]; };
   const accept = async (tok, name, password, consent = true) => { const c = client(); const x = await c.post(`/api/auth/invite/${tok}`, { name, password, emailConsent: consent }); assert(x.data.ok, 'accept ' + JSON.stringify(x.data)); return c; };
