@@ -1,0 +1,14 @@
+// The module registry. Each module is a folder with:
+//   index.js        { key, name, routes(router), alerts?(req), tick?(), onAssociationCreated?(aid),
+//                     exportData?(aid), publicRoutes?(router), visible?(req) }
+//   migrations/     .sql files applied once, in name order
+// To add a feature (e.g. requests, rentals, vendors, voting), create a folder like these and add it below.
+// Each HOA can turn modules on or off in Settings.
+module.exports = [
+  require('./meetings'),
+  require('./invoices'),
+  require('./projects'),
+  require('./threads'),
+  require('./parking'),
+  require('./records'),
+];

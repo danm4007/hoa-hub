@@ -1,0 +1,102 @@
+const path = require('path');
+const fs = require('fs');
+const express = require('express');
+const session = require('express-session');
+const MySQLStore = require('express-mysql-session')(session);
+const config = require('./config');
+const db = require('./db');
+const modules = require('./modules');
+const core = require('./core');
+
+async function main() {
+  const applied = await db.migrate(modules);
+  if (applied.length) console.log('Applied migrations:', applied.join(', '));
+
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '1mb' }));
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    next();
+  });
+
+  const store = new MySQLStore({ createDatabaseTable: true, clearExpired: true, expiration: 1000 * 60 * 60 * 24 * 30 }, db.pool);
+  app.use(session({
+    name: 'hoahub.sid', secret: config.sessionSecret, store, resave: false, saveUninitialized: false,
+    cookie: { httpOnly: true, sameSite: 'lax', secure: config.isProd, maxAge: 1000 * 60 * 60 * 24 * 30 },
+  }));
+
+  // Who is signed in
+  app.use(async (req, res, next) => {
+    try {
+      if (req.session && req.session.userId) req.user = await db.one('SELECT * FROM users WHERE id=?', [req.session.userId]);
+      next();
+    } catch (e) { next(e); }
+  });
+
+  // Simple guard against cross-site form posts: JSON API calls must come from our own pages.
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    const origin = req.get('origin');
+    if (origin && config.isProd && !config.baseUrl.startsWith(origin)) return res.status(403).json({ error: 'Blocked request.' });
+    next();
+  });
+
+  app.get('/api/health', (req, res) => res.json({ ok: true }));
+  app.use('/api/auth', core.buildAuthRouter(modules));
+
+  // Public pages some modules offer (e.g. the parking plate lookup for security or towing).
+  for (const m of modules) {
+    if (m.publicRoutes) {
+      const pr = express.Router();
+      m.publicRoutes(pr);
+      app.use(`/api/public/${m.key}`, pr);
+    }
+  }
+
+  const scoped = express.Router({ mergeParams: true });
+  for (const m of modules) {
+    const mr = express.Router({ mergeParams: true });
+    m.routes(mr);
+    scoped.use(`/${m.key}`, core.moduleGate(m.key), mr);
+  }
+  scoped.use('/', core.buildCoreRouter(modules));
+  app.use('/api/a/:aid', core.associationContext(modules), scoped);
+
+  // Periodic jobs (reminders, expirations). Runs in-process and can also be triggered by a cron URL.
+  async function tick() {
+    for (const m of modules) {
+      if (!m.tick) continue;
+      try { await m.tick(); } catch (e) { console.error('tick', m.key, e.message); }
+    }
+  }
+  app.post('/api/cron/tick', async (req, res) => {
+    if (!config.cronSecret || req.query.key !== config.cronSecret) return res.status(403).json({ error: 'Forbidden' });
+    await tick();
+    res.json({ ok: true });
+  });
+  setInterval(tick, 15 * 60 * 1000).unref();
+  setTimeout(tick, 10 * 1000).unref();
+
+  app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
+
+  // The web app
+  const dist = path.join(__dirname, '..', 'client', 'dist');
+  if (fs.existsSync(dist)) {
+    app.use(express.static(dist, { index: false, maxAge: '1h' }));
+    app.get('*', (req, res) => res.sendFile(path.join(dist, 'index.html')));
+  }
+
+  app.use((err, req, res, next) => {
+    const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
+    if (status >= 500) console.error(err);
+    res.status(status).json({ error: status >= 500 ? 'Something went wrong. Please try again.' : err.message });
+  });
+
+  app.listen(config.port, () => console.log(`${config.appName} listening on ${config.port}`));
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });
