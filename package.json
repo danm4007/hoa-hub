@@ -13,7 +13,7 @@
     "migrate": "node server/migrate-cli.js"
   },
   "dependencies": {
-    "@vitejs/plugin-react": "^4.3.4",
+    "@vitejs/plugin-react": "^6.3.0",
     "archiver": "^8.0.0",
     "bcryptjs": "^2.4.3",
     "express": "^4.21.2",
@@ -25,11 +25,14 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.7",
-    "vite": "^5.4.11"
+    "vite": "^8.4.1"
   },
   "overrides": {
     "express-mysql-session": {
       "mysql2": "$mysql2"
+    },
+    "readdir-glob": {
+      "minimatch": "^11.0.10"
     }
   }
 }
