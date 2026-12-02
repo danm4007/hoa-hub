@@ -116,7 +116,7 @@ module.exports = {
       const stamp = new Date().toISOString().slice(0, 10);
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${req.a.slug}-invoices-${stamp}.csv"`);
-      res.send('﻿' + lines.join('\r\n') + '\r\n');
+      res.send(String.fromCharCode(0xfeff) + lines.join('\r\n') + '\r\n');
     }));
 
     r.post('/', L.upload.single('file'), wrap(async (req, res) => {
