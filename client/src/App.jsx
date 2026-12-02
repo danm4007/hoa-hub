@@ -5,6 +5,7 @@ import { Login, Setup, AcceptInvite, ResetPassword, PublicLookup } from './pages
 import Home from './pages/Home';
 import { MeetingsList, MeetingNew, MeetingDetail, NoticeProof, Announcement } from './pages/Meetings';
 import { InvoicesList, InvoiceNew, InvoiceDetail } from './pages/Invoices';
+import { DuesHome, DuesNew, DuesAccount } from './pages/Dues';
 import { ProjectsList, ProjectNew, ProjectDetail } from './pages/Projects';
 import { ThreadsList, ThreadNew, ThreadDetail } from './pages/Threads';
 import Parking from './pages/Parking';
@@ -67,6 +68,9 @@ function navFor(ctx) {
   if (['owner', 'tenant'].includes(role)) {
     if (has('meetings')) items.push({ to: `${base}/meetings`, label: 'Meetings', icon: 'meetings' });
     if (has('parking')) items.push({ to: `${base}/parking`, label: 'Parking', icon: 'parking' });
+  } else if (role === 'bookkeeper') {
+    if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
+    if (has('dues')) items.push({ to: `${base}/dues`, label: 'Dues', icon: 'dues' });
   } else {
     if (has('threads')) items.push({ to: `${base}/threads`, label: 'Threads', icon: 'threads' });
     if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
@@ -105,6 +109,11 @@ function HoaShell() {
             <Route path="invoices" element={<InvoicesList />} />
             <Route path="invoices/new" element={<InvoiceNew />} />
             <Route path="invoices/:id" element={<InvoiceDetail />} />
+          </>}
+          {has('dues') && <>
+            <Route path="dues" element={<DuesHome />} />
+            <Route path="dues/new" element={<DuesNew />} />
+            <Route path="dues/account/:unit" element={<DuesAccount />} />
           </>}
           {has('projects') && <>
             <Route path="projects" element={<ProjectsList />} />
