@@ -325,7 +325,7 @@ function buildCoreRouter(modules) {
   // Full export: every record and every file, as a zip the HOA keeps.
   r.get('/export', wrap(async (req, res) => {
     req.need('records.export');
-    const archiver = require('archiver');
+    const { ZipArchive } = require('archiver');
     const fs = require('fs');
     const aid = req.a.id;
     const data = {
@@ -341,7 +341,7 @@ function buildCoreRouter(modules) {
     const stamp = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader('Content-Disposition', `attachment; filename="${req.a.slug}-export-${stamp}.zip"`);
-    const zip = archiver('zip', { zlib: { level: 6 } });
+    const zip = new ZipArchive({ zlib: { level: 6 } });
     zip.on('error', (e) => { console.error(e); res.end(); });
     zip.pipe(res);
     zip.append(JSON.stringify(data, null, 2), { name: 'data.json' });
@@ -368,7 +368,15 @@ function buildCoreRouter(modules) {
       name: req.a.name, timezone: req.a.timezone, invoiceRule: s.invoiceRule, parking: s.parking, projects: s.projects, meetings: s.meetings,
       lookupUrl: `${config.baseUrl}/lookup/${s.parking.lookupToken}`,
       modules: modules.map((m) => ({ key: m.key, name: m.name, enabled: req.a.enabled.includes(m.key) })),
+      email: { configured: !!config.smtp.host, from: config.smtp.from.replace(/^.*<|>$/g, '') || null },
     });
+  }));
+  r.post('/settings/test-email', wrap(async (req, res) => {
+    req.need('settings.manage');
+    const out = await L.sendEmail(req.a.id, req.user.email, `${config.appName} test email`,
+      `Hi ${req.user.name},\n\nThis is a test from ${req.a.name} on ${config.appName}. If you can read this, email notices and invitations are working.\n\n${config.baseUrl}`);
+    await L.audit(req, 'email.test', 'association', req.a.id, { status: out.status });
+    res.json({ status: out.status, error: out.error, to: req.user.email });
   }));
   r.post('/settings', wrap(async (req, res) => {
     req.need('settings.manage');
