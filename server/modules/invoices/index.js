@@ -1,11 +1,19 @@
-// Invoice approvals: management or the board uploads an invoice, directors approve under the HOA's rule,
-// then payment is recorded. Every step is time-stamped in invoice_events.
+// Invoice approvals: management, the board or the bookkeeper sends an invoice or another payment request
+// (refund, reimbursement, transfer), directors approve under the HOA's rule, then payment is recorded and
+// the bookkeeper marks it entered in the books. Every step is time-stamped in invoice_events.
 const db = require('../../db');
 const L = require('../../lib');
 const records = require('../records');
 const { fail, wrap, str } = L;
 
 const STATUS_LABELS = { pending: 'Waiting for approval', approved: 'Approved · ready to pay', rejected: 'Rejected', paid: 'Paid' };
+const KINDS = { invoice: 'Vendor invoice', payment: 'Payment request' };
+const CATEGORIES = ['Owner refund', 'Reimbursement', 'Transfer to reserves', 'Tax or government fee', 'Insurance premium', 'Utility', 'Other'];
+// Everyone who handles money hears about approvals and rejections.
+const MONEY_ROLES = ['manager', 'board', 'bookkeeper'];
+
+const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const ymd = (v) => (v ? String(v).slice(0, 10) : '');
 
 function neededFor(cents, rule) {
   return cents >= rule.thresholdCents ? rule.over : rule.under;
@@ -24,7 +32,9 @@ function view(inv, extra) {
   return {
     id: inv.id, vendor: inv.vendor, description: inv.description, amountCents: Number(inv.amount_cents), amount: L.money(inv.amount_cents),
     budgetLine: inv.budget_line, invoiceNumber: inv.invoice_number, dueOn: inv.due_on, status: inv.status, statusLabel: STATUS_LABELS[inv.status],
-    approvalsNeeded: inv.approvals_needed, fileId: inv.file_id, projectId: inv.project_id, paidRef: inv.paid_ref, paidAt: L.iso(inv.paid_at), createdAt: L.iso(inv.created_at), ...extra,
+    kind: inv.kind || 'invoice', kindLabel: KINDS[inv.kind] || KINDS.invoice, category: inv.category,
+    approvalsNeeded: inv.approvals_needed, fileId: inv.file_id, projectId: inv.project_id, paidRef: inv.paid_ref, paidAt: L.iso(inv.paid_at),
+    approvedAt: L.iso(inv.approved_at), postedAt: L.iso(inv.posted_at), createdAt: L.iso(inv.created_at), ...extra,
   };
 }
 
@@ -52,7 +62,15 @@ module.exports = {
     }
     if (req.can('invoices.pay')) {
       const n = (await db.one("SELECT COUNT(*) AS n FROM invoices WHERE association_id=? AND status='approved'", [req.a.id])).n;
-      if (n) out.push({ tag: 'Pay', level: 'info', text: `${n} approved invoice${n > 1 ? 's' : ''} ready to pay`, link: '/invoices?status=approved' });
+      if (n) out.push({ tag: 'Pay', level: 'info', text: `${n} approved item${n > 1 ? 's' : ''} ready to pay`, link: '/invoices?status=approved' });
+    }
+    if (req.can('invoices.post')) {
+      const n = (await db.one("SELECT COUNT(*) AS n FROM invoices WHERE association_id=? AND status IN ('approved','paid') AND posted_at IS NULL", [req.a.id])).n;
+      if (n) out.push({ tag: 'Books', level: 'info', text: `${n} approved item${n > 1 ? 's' : ''} not yet entered in the books`, link: '/invoices?status=unposted' });
+    }
+    if (req.m.role === 'bookkeeper') {
+      const n = (await db.one("SELECT COUNT(*) AS n FROM invoices WHERE association_id=? AND status='pending' AND uploaded_by=?", [req.a.id, req.user.id])).n;
+      if (n) out.push({ tag: 'Waiting', level: 'mute', text: `${n} of your request${n > 1 ? 's are' : ' is'} waiting for the board`, link: '/invoices?status=pending' });
     }
     return out;
   },
@@ -60,23 +78,53 @@ module.exports = {
   routes(r) {
     r.get('/', wrap(async (req, res) => {
       req.need('invoices.view');
-      const status = ['pending', 'approved', 'paid', 'rejected'].includes(req.query.status) ? req.query.status : null;
+      const status = ['pending', 'approved', 'paid', 'rejected', 'unposted'].includes(req.query.status) ? req.query.status : null;
+      const where = status === 'unposted' ? "AND i.status IN ('approved','paid') AND i.posted_at IS NULL" : status ? 'AND i.status=?' : '';
       const rows = await db.q(`SELECT i.*, (SELECT COUNT(*) FROM invoice_events e WHERE e.invoice_id=i.id AND e.action='approve') AS approvals,
           EXISTS (SELECT 1 FROM invoice_events e WHERE e.invoice_id=i.id AND e.user_id=? AND e.action IN ('approve','reject')) AS acted
-        FROM invoices i WHERE i.association_id=? ${status ? 'AND i.status=?' : ''} ORDER BY FIELD(i.status,'pending','approved','rejected','paid'), i.created_at DESC LIMIT 200`,
-        status ? [req.user.id, req.a.id, status] : [req.user.id, req.a.id]);
+        FROM invoices i WHERE i.association_id=? ${where} ORDER BY FIELD(i.status,'pending','approved','rejected','paid'), i.created_at DESC LIMIT 200`,
+        status && status !== 'unposted' ? [req.user.id, req.a.id, status] : [req.user.id, req.a.id]);
       const rule = req.a.settings.invoiceRule;
       res.json({
         invoices: rows.map((i) => view(i, { approvals: i.approvals, needsMe: req.can('invoices.approve') && i.status === 'pending' && !i.acted })),
         rule: { threshold: L.money(rule.thresholdCents), under: rule.under, over: rule.over },
-        canUpload: req.can('invoices.upload'),
+        canUpload: req.can('invoices.upload'), canExport: req.can('invoices.export'), canPost: req.can('invoices.post'),
+        categories: CATEGORIES,
       });
+    }));
+
+    // Approved and paid items as a spreadsheet for the HOA's accounting software.
+    r.get('/export.csv', wrap(async (req, res) => {
+      req.need('invoices.export');
+      const status = ['approved', 'paid', 'unposted', 'all'].includes(req.query.status) ? req.query.status : 'approved_paid';
+      const where = status === 'all' ? '' : status === 'unposted' ? "AND i.status IN ('approved','paid') AND i.posted_at IS NULL"
+        : status === 'approved_paid' ? "AND i.status IN ('approved','paid')" : 'AND i.status=?';
+      const params = [req.a.id];
+      if (['approved', 'paid'].includes(status)) params.push(status);
+      const from = /^\d{4}-\d{2}-\d{2}$/.test(req.query.from || '') ? req.query.from : null;
+      const to = /^\d{4}-\d{2}-\d{2}$/.test(req.query.to || '') ? req.query.to : null;
+      let dates = '';
+      if (from) { dates += ' AND COALESCE(i.approved_at, i.created_at) >= ?'; params.push(from); }
+      if (to) { dates += ' AND COALESCE(i.approved_at, i.created_at) < ? + INTERVAL 1 DAY'; params.push(to); }
+      const rows = await db.q(`SELECT i.*, (SELECT GROUP_CONCAT(u.name ORDER BY e.id SEPARATOR '; ') FROM invoice_events e JOIN users u ON u.id=e.user_id
+          WHERE e.invoice_id=i.id AND e.action='approve') AS approvers
+        FROM invoices i WHERE i.association_id=? ${where}${dates} ORDER BY COALESCE(i.approved_at, i.created_at)`, params);
+      const head = ['ID', 'Type', 'Category', 'Payee', 'Description', 'Budget line', 'Invoice number', 'Amount', 'Due date', 'Status', 'Approved on', 'Approved by', 'Paid on', 'Check or ACH', 'Entered in books'];
+      const lines = [head.join(',')].concat(rows.map((i) => [i.id, KINDS[i.kind] || KINDS.invoice, i.category, i.vendor, i.description, i.budget_line, i.invoice_number,
+        (Number(i.amount_cents) / 100).toFixed(2), ymd(i.due_on), STATUS_LABELS[i.status], ymd(i.approved_at), i.approvers, ymd(i.paid_at), i.paid_ref, ymd(i.posted_at)].map(csvCell).join(',')));
+      await L.audit(req, 'invoice.export', 'invoice', null, { status, from, to, rows: rows.length });
+      const stamp = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${req.a.slug}-invoices-${stamp}.csv"`);
+      res.send(String.fromCharCode(0xfeff) + lines.join('\r\n') + '\r\n');
     }));
 
     r.post('/', L.upload.single('file'), wrap(async (req, res) => {
       req.need('invoices.upload');
       const cents = L.toCents(req.body.amount);
-      if (!cents) fail(400, 'Enter the invoice amount.');
+      if (!cents) fail(400, 'Enter the amount.');
+      const kind = req.body.kind === 'payment' ? 'payment' : 'invoice';
+      const category = kind === 'payment' ? (CATEGORIES.includes(req.body.category) ? req.body.category : 'Other') : null;
       const needed = neededFor(cents, req.a.settings.invoiceRule);
       let fileId = null;
       if (req.file) {
@@ -84,12 +132,13 @@ module.exports = {
         fileId = await L.saveFile(req, req.file, { folderId: folder ? folder.id : null, module: 'invoices', visibility: 'staff' });
       }
       const due = /^\d{4}-\d{2}-\d{2}$/.test(req.body.dueOn || '') ? req.body.dueOn : null;
-      const rr = await db.q(`INSERT INTO invoices (association_id, vendor, description, amount_cents, budget_line, invoice_number, due_on, approvals_needed, file_id, project_id, uploaded_by)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [req.a.id, str(req.body.vendor, 160, { required: true, label: 'Vendor' }), str(req.body.description, 255) || null, cents,
+      const rr = await db.q(`INSERT INTO invoices (association_id, kind, category, vendor, description, amount_cents, budget_line, invoice_number, due_on, approvals_needed, file_id, project_id, uploaded_by)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`, [req.a.id, kind, category, str(req.body.vendor, 160, { required: true, label: kind === 'payment' ? 'Pay to' : 'Vendor' }),
+        kind === 'payment' ? str(req.body.description, 255, { required: true, label: 'What the payment is for' }) : (str(req.body.description, 255) || null), cents,
         str(req.body.budgetLine, 120) || null, str(req.body.invoiceNumber, 60) || null, due, needed, fileId, Number(req.body.projectId) || null, req.user.id]);
       await db.q('INSERT INTO invoice_events (invoice_id, user_id, action) VALUES (?,?,?)', [rr.insertId, req.user.id, 'upload']);
-      await L.audit(req, 'invoice.upload', 'invoice', rr.insertId, { vendor: req.body.vendor, cents });
-      await L.notifyRoles(req.a.id, ['board'], `Invoice to approve: ${req.body.vendor}, ${L.money(cents)}`, `/invoices/${rr.insertId}`, null, req.user.id);
+      await L.audit(req, 'invoice.upload', 'invoice', rr.insertId, { vendor: req.body.vendor, cents, kind, category });
+      await L.notifyRoles(req.a.id, ['board'], `${kind === 'payment' ? 'Payment request' : 'Invoice'} to approve: ${req.body.vendor}, ${L.money(cents)}${req.m.role === 'bookkeeper' ? ' (from the bookkeeper)' : ''}`, `/invoices/${rr.insertId}`, null, req.user.id);
       res.json({ ok: true, id: rr.insertId });
     }));
 
@@ -106,6 +155,7 @@ module.exports = {
         events: events.map((e) => ({ action: e.action, note: e.note, by: e.name ? `${e.name}${e.title ? ' (' + e.title + ')' : ''}` : 'Someone', at: L.iso(e.created_at) })),
         canApprove: req.can('invoices.approve') && inv.status === 'pending' && !acted,
         canPay: req.can('invoices.pay') && inv.status === 'approved',
+        canPost: req.can('invoices.post') && ['approved', 'paid'].includes(inv.status) && !inv.posted_at,
       });
     }));
 
@@ -121,13 +171,13 @@ module.exports = {
         const n = (await t.one("SELECT COUNT(*) AS n FROM invoice_events WHERE invoice_id=? AND action='approve'", [inv.id])).n;
         const done = n >= inv.approvals_needed;
         if (done) {
-          await t.q("UPDATE invoices SET status='approved' WHERE id=?", [inv.id]);
+          await t.q("UPDATE invoices SET status='approved', approved_at=UTC_TIMESTAMP() WHERE id=?", [inv.id]);
           await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, null, 'approved', `Fully approved (${n} of ${inv.approvals_needed})`]);
         }
         return { inv, done, n };
       });
       await L.audit(req, 'invoice.approve', 'invoice', result.inv.id, { approvals: result.n });
-      if (result.done) await L.notifyRoles(req.a.id, ['manager', 'board'], `Approved to pay: ${result.inv.vendor}, ${L.money(result.inv.amount_cents)}`, `/invoices/${result.inv.id}`, null, req.user.id);
+      if (result.done) await L.notifyRoles(req.a.id, MONEY_ROLES, `Approved to pay: ${result.inv.vendor}, ${L.money(result.inv.amount_cents)}`, `/invoices/${result.inv.id}`, null, req.user.id);
       res.json({ ok: true, approved: result.done, approvals: result.n, needed: result.inv.approvals_needed });
     }));
 
@@ -139,7 +189,7 @@ module.exports = {
       await db.q("UPDATE invoices SET status='rejected' WHERE id=?", [inv.id]);
       await db.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'reject', note]);
       await L.audit(req, 'invoice.reject', 'invoice', inv.id, { note });
-      await L.notifyRoles(req.a.id, ['manager', 'board'], `Invoice rejected: ${inv.vendor}`, `/invoices/${inv.id}`, note, req.user.id);
+      await L.notifyRoles(req.a.id, MONEY_ROLES, `${inv.kind === 'payment' ? 'Payment request' : 'Invoice'} rejected: ${inv.vendor}`, `/invoices/${inv.id}`, note, req.user.id);
       res.json({ ok: true });
     }));
 
@@ -151,6 +201,18 @@ module.exports = {
       await db.q("UPDATE invoices SET status='paid', paid_ref=?, paid_at=UTC_TIMESTAMP() WHERE id=?", [ref, inv.id]);
       await db.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'paid', ref]);
       await L.audit(req, 'invoice.paid', 'invoice', inv.id, { ref });
+      res.json({ ok: true });
+    }));
+
+    // The bookkeeper records that an approved item is entered in the accounting books.
+    r.post('/:id(\\d+)/posted', wrap(async (req, res) => {
+      req.need('invoices.post');
+      const inv = await load(req, req.params.id);
+      if (!['approved', 'paid'].includes(inv.status)) fail(400, 'Only approved or paid items can be entered in the books.');
+      if (inv.posted_at) fail(400, 'This is already marked entered in the books.');
+      await db.q('UPDATE invoices SET posted_at=UTC_TIMESTAMP(), posted_by=? WHERE id=?', [req.user.id, inv.id]);
+      await db.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'posted', str(req.body.note, 500) || null]);
+      await L.audit(req, 'invoice.posted', 'invoice', inv.id);
       res.json({ ok: true });
     }));
 

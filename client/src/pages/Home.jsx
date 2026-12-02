@@ -20,6 +20,9 @@ export default function Home() {
     <Page title={h.association.name}>
       <div style={{ fontSize: 20, fontWeight: 700 }}>Hi {me.name.split(' ')[0]}</div>
       <div className="sub">{me.roleLabel}{greeting && greeting !== me.roleLabel ? ` · ${greeting}` : ''}</div>
+      {h.association.duesPayment && (
+        <a className="btn block mt" href={h.association.duesPayment.url} target="_blank" rel="noopener noreferrer">{h.association.duesPayment.label}</a>
+      )}
       <ErrorBox error={error} />
       {!data && !error ? <Loading /> : null}
       {data && data.alerts.length > 0 && (

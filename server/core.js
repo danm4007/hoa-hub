@@ -7,13 +7,14 @@ const { permsFor, ROLES, ROLE_LABELS, canSeeVisibility } = require('./permission
 const L = require('./lib');
 const { fail, wrap, str } = L;
 
-const ROLE_RANK = { board: 5, manager: 4, attorney: 3, owner: 2, tenant: 1 };
+const ROLE_RANK = { board: 6, manager: 5, bookkeeper: 4, attorney: 3, owner: 2, tenant: 1 };
 
 const DEFAULT_SETTINGS = () => ({
   invoiceRule: { thresholdCents: 100000, under: 1, over: 2 },
   parking: { guestMaxDays: 7, residentMonths: 12, lookupToken: L.token(12) },
   projects: { ownersSeeQuotes: false },
   meetings: { boardNoticeHours: 48, ownerNoticeDays: 14 },
+  dues: { paymentUrl: '', paymentLabel: 'Pay HOA dues', reportEveryDays: 31 },
 });
 
 function publicUser(u) {
@@ -64,7 +65,9 @@ function associationContext(modules) {
     if (!a) fail(404, 'HOA not found.');
     const ms = await db.q('SELECT * FROM memberships WHERE association_id=? AND user_id=? AND active=1', [aid, req.user.id]);
     if (!ms.length) fail(403, 'You do not have access to this HOA.');
-    a.settings = { ...DEFAULT_SETTINGS(), ...L.parseJson(a.settings, {}) };
+    const saved = L.parseJson(a.settings, {});
+    const def = DEFAULT_SETTINGS();
+    a.settings = { ...def, ...saved, dues: { ...def.dues, ...(saved.dues || {}) } };
     a.enabled = L.parseJson(a.enabled_modules, modules.map((m) => m.key));
     ms.sort((x, y) => ROLE_RANK[y.role] - ROLE_RANK[x.role]);
     const primary = ms[0];
@@ -210,7 +213,8 @@ function buildCoreRouter(modules) {
       .map((m) => ({ key: m.key, name: m.name, nameFor: m.nameFor ? m.nameFor(req) : m.name, hint: (m.hintFor && m.hintFor(req)) || m.hint || '' }));
     const s = a.settings;
     res.json({
-      association: { id: a.id, name: a.name, timezone: a.timezone, invoiceRule: s.invoiceRule, parking: { guestMaxDays: s.parking.guestMaxDays, residentMonths: s.parking.residentMonths }, meetings: s.meetings },
+      association: { id: a.id, name: a.name, timezone: a.timezone, invoiceRule: s.invoiceRule, parking: { guestMaxDays: s.parking.guestMaxDays, residentMonths: s.parking.residentMonths }, meetings: s.meetings,
+        duesPayment: s.dues.paymentUrl && req.m.roles.includes('owner') ? { url: s.dues.paymentUrl, label: s.dues.paymentLabel || 'Pay HOA dues' } : null },
       me: { userId: req.user.id, name: req.user.name, role: req.m.role, roleLabel: ROLE_LABELS[req.m.role], title: req.m.title, isAdmin: req.m.isAdmin, unit: req.m.unit, perms: req.m.perms },
       modules: mods,
     });
@@ -253,7 +257,7 @@ function buildCoreRouter(modules) {
     req.need('members.view');
     const members = await db.q(`SELECT m.id, m.role, m.title, m.company, m.is_admin, m.active, m.ends_on, m.created_at, u.name, u.email, u.phone, u.email_consent, u.last_login_at, un.label AS unit
       FROM memberships m JOIN users u ON u.id=m.user_id LEFT JOIN units un ON un.id=m.unit_id
-      WHERE m.association_id=? ORDER BY m.active DESC, FIELD(m.role,'board','manager','attorney','owner','tenant'), u.name`, [req.a.id]);
+      WHERE m.association_id=? ORDER BY m.active DESC, FIELD(m.role,'board','manager','bookkeeper','attorney','owner','tenant'), u.name`, [req.a.id]);
     const invites = await db.q(`SELECT i.id, i.email, i.name, i.role, i.title, i.created_at, i.expires_at, un.label AS unit FROM invites i LEFT JOIN units un ON un.id=i.unit_id
       WHERE i.association_id=? AND i.accepted_at IS NULL AND i.expires_at > UTC_TIMESTAMP() ORDER BY i.id DESC`, [req.a.id]);
     res.json({ members, invites, roles: ROLES.map((k) => ({ key: k, label: ROLE_LABELS[k] })), managementActive: members.some((m) => m.role === 'manager' && m.active) });
@@ -365,7 +369,7 @@ function buildCoreRouter(modules) {
     req.need('settings.manage');
     const s = req.a.settings;
     res.json({
-      name: req.a.name, timezone: req.a.timezone, invoiceRule: s.invoiceRule, parking: s.parking, projects: s.projects, meetings: s.meetings,
+      name: req.a.name, timezone: req.a.timezone, invoiceRule: s.invoiceRule, parking: s.parking, projects: s.projects, meetings: s.meetings, dues: s.dues,
       lookupUrl: `${config.baseUrl}/lookup/${s.parking.lookupToken}`,
       modules: modules.map((m) => ({ key: m.key, name: m.name, enabled: req.a.enabled.includes(m.key) })),
       email: { configured: !!config.smtp.host, from: config.smtp.from.replace(/^.*<|>$/g, '') || null },
@@ -395,6 +399,11 @@ function buildCoreRouter(modules) {
       if (b.parking.newLookupLink) s.parking.lookupToken = L.token(12);
     }
     if (b.projects) s.projects.ownersSeeQuotes = !!b.projects.ownersSeeQuotes;
+    if (b.dues) {
+      const url = str(b.dues.paymentUrl, 500);
+      if (url && !/^https:\/\/[^\s]+$/i.test(url)) fail(400, 'The dues payment link must start with https://');
+      s.dues = { ...s.dues, paymentUrl: url, paymentLabel: str(b.dues.paymentLabel, 60) || 'Pay HOA dues' };
+    }
     let enabled = req.a.enabled;
     if (Array.isArray(b.modules)) enabled = modules.map((m) => m.key).filter((k) => b.modules.includes(k));
     const name = b.name ? str(b.name, 160) : req.a.name;

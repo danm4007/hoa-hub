@@ -72,6 +72,91 @@ function client() {
   r = await manager.get(`${A}/files/${invFile}`);
   assert(r.status === 200 && String(r.data).includes('test invoice'), 'manager downloads invoice');
 
+  // Bookkeeper portal: sees approved invoices, exports them for the books, marks them entered,
+  // and sends invoices or payment requests to the board. Cannot approve or see board threads.
+  const bk = await accept(await invite({ email: 'books@example.com', role: 'bookkeeper', company: 'Coastal Bookkeeping' }), 'Bea Bookkeeper', 'bookkeeper-pass-1');
+  r = await bk.get(`${A}/context`);
+  assert(r.data.me.role === 'bookkeeper' && r.data.me.perms['invoices.upload'] && !r.data.me.perms['invoices.approve'] && r.data.me.perms['dues.report'], 'bookkeeper perms');
+  assert(r.data.modules.some((m) => m.key === 'dues') && !r.data.modules.some((m) => m.key === 'threads'), 'bookkeeper modules');
+  r = await bk.get(`${A}/threads`);
+  assert(r.status === 403, 'bookkeeper no threads: ' + r.status);
+  r = await bk.get(`${A}/files/${invFile}`);
+  assert(r.status === 200, 'bookkeeper opens invoice file');
+  r = await bk.get(`${A}/invoices/export.csv`);
+  assert(r.status === 200 && r.data.includes('Landscaping Co.') && r.data.includes('Pat President; Terry Treasurer') && r.data.includes('ACH 5521'), 'invoice csv ' + String(r.data).slice(0, 300));
+  r = await bk.get(`${A}/invoices?status=unposted`);
+  assert(r.data.invoices.some((i) => i.id === invId), 'unposted list');
+  r = await board.post(`${A}/invoices/${invId}/posted`, {});
+  assert(r.status === 403, 'board cannot mark posted');
+  r = await bk.post(`${A}/invoices/${invId}/posted`, {});
+  assert(r.data.ok, 'posted');
+  r = await bk.post(`${A}/invoices/${invId}/posted`, {});
+  assert(r.status === 400, 'posted once');
+  r = await bk.get(`${A}/invoices/export.csv?status=unposted`);
+  assert(!r.data.includes('Landscaping Co.'), 'posted item leaves unposted export');
+  const pf = new FormData();
+  pf.append('kind', 'payment'); pf.append('category', 'Owner refund'); pf.append('vendor', 'Olivia Owner'); pf.append('amount', '125'); pf.append('description', 'Refund of overpaid Q4 dues, Unit 112');
+  r = await bk.form(`${A}/invoices`, pf);
+  assert(r.data.ok, 'payment request ' + JSON.stringify(r.data));
+  const payId = r.data.id;
+  r = await board.get(`${A}/home`);
+  assert(r.data.notifications.some((n) => /Payment request to approve: Olivia Owner, \$125 \(from the bookkeeper\)/.test(n.title)), 'board told about payment request');
+  r = await bk.post(`${A}/invoices/${payId}/approve`, {});
+  assert(r.status === 403, 'bookkeeper cannot approve');
+  r = await board.post(`${A}/invoices/${payId}/approve`, {});
+  assert(r.data.approved, 'payment approved (under threshold, 1 director)');
+  r = await bk.get(`${A}/home`);
+  assert(r.data.notifications.some((n) => /Approved to pay: Olivia Owner/.test(n.title)), 'bookkeeper told it was approved');
+  assert(r.data.alerts.some((a) => /not yet entered in the books/.test(a.text)), 'books alert');
+  r = await bk.get(`${A}/invoices/${payId}`);
+  assert(r.data.invoice.kind === 'payment' && r.data.invoice.category === 'Owner refund' && r.data.canPay && r.data.canPost, 'payment detail');
+
+  // Dues & delinquencies: CSV report from the bank, board alert, steps, attorney referral, privacy
+  const csv = 'Unit,Owner Name,Current,31-60,61-90,Over 90,Total Due,Last Payment Date\r\nUnit 112,Olivia Owner,300.00,300.00,0,0,"$600.00",10/15/2026\r\nUnit 3,"Owner, Oscar",300,300,300,1200,"2,100.00",06/01/2026\r\nUnit 5,Paid Up,0,0,0,0,0.00,\r\nTotal,,600,600,300,1200,"2,700.00",\r\n';
+  const df = new FormData();
+  df.append('asOf', '2026-11-30'); df.append('source', 'AssociationPrime'); df.append('note', 'Unit 3 promised a check');
+  df.append('file', new Blob([csv], { type: 'text/csv' }), 'aged-receivables.csv');
+  r = await bk.form(`${A}/dues/reports`, df);
+  assert(r.data.ok && r.data.accounts === 2 && r.data.total === '$2,700' && r.data.skipped === 2, 'dues csv ' + JSON.stringify(r.data));
+  r = await board.get(`${A}/dues`);
+  assert(r.data.summary.accounts === 2 && r.data.summary.buckets.find((b) => b.bucket === '90+').count === 1, 'dues summary ' + JSON.stringify(r.data.summary));
+  const u112 = r.data.accounts.find((a) => a.unit === 'Unit 112'); const u3 = r.data.accounts.find((a) => a.unit === 'Unit 3');
+  assert(u112.bucket === '31-60' && u112.lastPayment === '2026-10-15' && u3.owner === 'Owner, Oscar' && u3.cents === 210000, 'dues rows ' + JSON.stringify(r.data.accounts));
+  r = await board.get(`${A}/home`);
+  assert(r.data.alerts.some((a) => /2 homes behind on dues, \$2,700 past due, 1 over 90 days/.test(a.text)), 'board dues alert ' + JSON.stringify(r.data.alerts));
+  r = await owner.get(`${A}/dues`);
+  assert(r.status === 403, 'owner cannot see delinquencies: ' + r.status);
+  r = await manager.get(`${A}/dues`);
+  assert(r.status === 200, 'manager sees dues');
+  r = await bk.post(`${A}/dues/actions`, { unit: 'Unit 3', action: 'attorney', note: 'send it' });
+  assert(r.status === 403, 'bookkeeper cannot refer to attorney');
+  r = await bk.post(`${A}/dues/actions`, { unit: 'Unit 3', action: 'reminder' });
+  assert(r.data.ok, 'reminder logged');
+  r = await board.post(`${A}/dues/actions`, { unit: 'Unit 3', action: 'attorney', note: 'Over 90 days, no response to two reminders' });
+  assert(r.data.ok, 'attorney referral');
+  r = await attorney.get(`${A}/home`);
+  assert(r.data.notifications.some((n) => /referred Unit 3/.test(n.title)), 'attorney notified');
+  r = await attorney.get(`${A}/dues/accounts/${encodeURIComponent('Unit 3')}`);
+  assert(r.data.actions.length === 2 && r.data.history[0].balance === '$2,100', 'account history');
+  r = await bk.form(`${A}/dues/reports`, (() => { const f = new FormData(); f.append('asOf', '2026-12-31'); f.append('rows', JSON.stringify([{ unit: 'Unit 3', owner: 'Oscar Owner', balance: '2,400', days: 120 }, { unit: '', balance: '5' }])); return f; })());
+  assert(r.data.ok && r.data.accounts === 1 && r.data.skipped === 1, 'typed report ' + JSON.stringify(r.data));
+  r = await board.get(`${A}/dues`);
+  assert(r.data.report.asOf === '2026-12-31' && r.data.change.accounts === -1 && r.data.accounts[0].lastAction.label === 'Referred to the attorney', 'second report ' + JSON.stringify(r.data.change));
+  r = await board.get(`${A}/dues/export.csv`);
+  assert(r.status === 200 && r.data.includes('Unit 3,Oscar Owner,2400.00,120,90+'), 'dues csv export ' + String(r.data).slice(0, 200));
+  r = await bk.form(`${A}/dues/reports`, (() => { const f = new FormData(); f.append('asOf', '2026-12-31'); return f; })());
+  assert(r.status === 400, 'empty report refused');
+
+  // Owners get a Pay dues button that goes to the HOA's payment page
+  r = await board.post(`${A}/settings`, { dues: { paymentUrl: 'http://not-secure.example.com' } });
+  assert(r.status === 400, 'https required');
+  r = await board.post(`${A}/settings`, { dues: { paymentUrl: 'https://pay.example.com/whitemarsh', paymentLabel: 'Pay dues online' } });
+  assert(r.data.ok, 'dues link saved');
+  r = await owner.get(`${A}/context`);
+  assert(r.data.association.duesPayment && r.data.association.duesPayment.url === 'https://pay.example.com/whitemarsh', 'owner sees pay link');
+  r = await tenant.get(`${A}/context`);
+  assert(!r.data.association.duesPayment, 'tenant does not');
+
   // Meetings: create, check reminders, send notice, proof
   const d = new Date(Date.now() + 15 * 86400000);
   const local = d.toISOString().slice(0, 10) + 'T18:30';
