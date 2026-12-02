@@ -1,11 +1,13 @@
 // Who can do what. Each module declares its permissions here so access rules live
 // in one place. Associations can later override these per role (settings.permissions).
 
-const ROLES = ['owner', 'tenant', 'board', 'manager', 'attorney'];
-const ROLE_LABELS = { owner: 'Owner', tenant: 'Tenant', board: 'Board', manager: 'Management', attorney: 'Attorney' };
+const ROLES = ['owner', 'tenant', 'board', 'manager', 'bookkeeper', 'attorney'];
+const ROLE_LABELS = { owner: 'Owner', tenant: 'Tenant', board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney' };
 
 const ALL = ROLES;
 const STAFF = ['board', 'manager'];
+// Money people: the board, management and the HOA's bookkeeper or accountant.
+const FIN = ['board', 'manager', 'bookkeeper'];
 
 const DEFAULTS = {
   // Core
@@ -26,10 +28,17 @@ const DEFAULTS = {
   'threads.create': ['board'],
   'threads.decide': ['board'],
   // Invoices
-  'invoices.view': STAFF,
-  'invoices.upload': STAFF,
+  'invoices.view': FIN,
+  'invoices.upload': FIN, // send an invoice or payment request to the board
   'invoices.approve': ['board'],
-  'invoices.pay': STAFF,
+  'invoices.pay': FIN,
+  'invoices.export': FIN,
+  'invoices.post': ['bookkeeper', 'manager'], // mark entered in the accounting books
+  // Dues & delinquencies
+  'dues.view': ['board', 'manager', 'bookkeeper', 'attorney'],
+  'dues.report': FIN, // upload the delinquency report
+  'dues.note': ['board', 'manager', 'bookkeeper', 'attorney'], // log a reminder, call, payment
+  'dues.decide': ['board'], // payment plans, attorney referral, holds
   // Parking
   'parking.request': ['owner', 'tenant'],
   'parking.manage': STAFF,
@@ -42,8 +51,8 @@ const DEFAULTS = {
 
 // Which file/record visibility levels each role may see.
 const VISIBILITY = {
-  residents: ['owner', 'tenant', 'board', 'manager', 'attorney'], // everyone in the HOA
-  owners: ['owner', 'board', 'manager', 'attorney'],
+  residents: ['owner', 'tenant', 'board', 'manager', 'bookkeeper', 'attorney'], // everyone in the HOA
+  owners: ['owner', 'board', 'manager', 'bookkeeper', 'attorney'],
   staff: ['board', 'manager'],
   board: ['board'],
   privileged: ['board', 'attorney'], // attorney-client
