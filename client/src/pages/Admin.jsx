@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, Page, Badge, Label, Loading, ErrorBox, Field, Empty, useLoad, useAction, useHoa, useBase, useToast, useAuth, confirmAsk } from '../ui';
 import { fmtDateTimeYear, ago } from '../api';
 
-const ROLE_LEVEL = { board: 'info', manager: 'mute', attorney: 'warn', owner: 'ok', tenant: 'ok' };
-const ROLE_NAME = { board: 'Board', manager: 'Management', attorney: 'Attorney', owner: 'Owner', tenant: 'Tenant' };
+const ROLE_LEVEL = { board: 'info', manager: 'mute', bookkeeper: 'mute', attorney: 'warn', owner: 'ok', tenant: 'ok' };
+const ROLE_NAME = { board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney', owner: 'Owner', tenant: 'Tenant' };
 
 export function Members() {
   const h = useHoa(); const base = useBase(); const toast = useToast();
@@ -54,7 +54,7 @@ export function Members() {
           <Field label="Name"><input className="in" value={inv.name} onChange={(e) => setInv({ ...inv, name: e.target.value })} /></Field>
           {['owner', 'tenant'].includes(inv.role) && <Field label="Unit" hint="Exactly as listed in HOA settings, e.g. Unit 112."><input className="in" required value={inv.unit} onChange={(e) => setInv({ ...inv, unit: e.target.value })} /></Field>}
           {['board', 'manager'].includes(inv.role) && <Field label="Title"><input className="in" value={inv.title} onChange={(e) => setInv({ ...inv, title: e.target.value })} placeholder={inv.role === 'board' ? 'Treasurer' : 'Community manager'} /></Field>}
-          {['manager', 'attorney'].includes(inv.role) && <Field label="Company / firm"><input className="in" value={inv.company} onChange={(e) => setInv({ ...inv, company: e.target.value })} /></Field>}
+          {['manager', 'bookkeeper', 'attorney'].includes(inv.role) && <Field label="Company / firm"><input className="in" value={inv.company} onChange={(e) => setInv({ ...inv, company: e.target.value })} /></Field>}
           {inv.role === 'board' && <label className="check"><input type="checkbox" checked={inv.isAdmin} onChange={(e) => setInv({ ...inv, isAdmin: e.target.checked })} /><span>Board admin (can invite and remove people, change settings, export everything)</span></label>}
           <div className="wrap mt"><button className="btn" disabled={a.busy}>Send invitation</button><button type="button" className="btn secondary" onClick={() => setInv(null)}>Cancel</button></div>
         </form>
@@ -117,6 +117,7 @@ export function Settings() {
     name: data.name, timezone: data.timezone, threshold: data.invoiceRule.thresholdCents / 100, under: data.invoiceRule.under, over: data.invoiceRule.over,
     guestMaxDays: data.parking.guestMaxDays, residentMonths: data.parking.residentMonths, ownersSeeQuotes: data.projects.ownersSeeQuotes,
     modules: data.modules.filter((m) => m.enabled).map((m) => m.key),
+    duesUrl: (data.dues && data.dues.paymentUrl) || '', duesLabel: (data.dues && data.dues.paymentLabel) || 'Pay HOA dues',
   };
   const set = (k, v) => setF({ ...s, [k]: v });
   const save = (extra = {}) => a.run(async () => {
@@ -125,6 +126,7 @@ export function Settings() {
       invoiceRule: { threshold: s.threshold, under: s.under, over: s.over },
       parking: { guestMaxDays: s.guestMaxDays, residentMonths: s.residentMonths, ...extra.parking },
       projects: { ownersSeeQuotes: s.ownersSeeQuotes },
+      dues: { paymentUrl: s.duesUrl.trim(), paymentLabel: s.duesLabel },
     });
     toast('Settings saved.'); setF(null); await reload(); h.reloadContext();
   });
@@ -159,6 +161,13 @@ export function Settings() {
       </div>
       <Label>Projects</Label>
       <div className="card"><label className="check" style={{ marginTop: 0 }}><input type="checkbox" checked={s.ownersSeeQuotes} onChange={(e) => set('ownersSeeQuotes', e.target.checked)} /><span>Owners can see quote amounts and vendors (off: owners see project status and timeline only)</span></label></div>
+      <Label>Dues</Label>
+      <div className="card">
+        <Field label="Where owners pay dues" hint="The HOA's own payment page from its bank or payment service, for example its AssociationPrime (SouthState Bank) payment page. Owners see a Pay button on their home screen. Leave blank to hide it.">
+          <input className="in" type="url" inputMode="url" placeholder="https://" value={s.duesUrl} onChange={(e) => set('duesUrl', e.target.value)} />
+        </Field>
+        <Field label="Button text"><input className="in" value={s.duesLabel} onChange={(e) => set('duesLabel', e.target.value)} /></Field>
+      </div>
       <Label>Features</Label>
       <div className="card">
         <p className="sub" style={{ marginTop: 0 }}>Turn features on or off for this HOA. Turning one off hides it; nothing is deleted.</p>
@@ -230,7 +239,8 @@ const ACTION_LABELS = {
   'file.upload': 'Uploaded a file', 'file.archive': 'Archived a file', 'file.restore': 'Restored a file', 'export': 'Exported all records',
   'meeting.create': 'Scheduled a meeting', 'meeting.update': 'Edited a meeting', 'meeting.cancelled': 'Cancelled a meeting', 'meeting.held': 'Marked a meeting held',
   'notice.send': 'Sent a notice', 'notice.letter_mailed': 'Marked a letter mailed', 'notice.letters_mailed': 'Marked letters mailed',
-  'invoice.upload': 'Uploaded an invoice', 'invoice.approve': 'Approved an invoice', 'invoice.reject': 'Rejected an invoice', 'invoice.paid': 'Recorded a payment',
+  'invoice.upload': 'Sent an invoice or payment for approval', 'invoice.approve': 'Approved an invoice', 'invoice.reject': 'Rejected an invoice', 'invoice.paid': 'Recorded a payment',
+  'invoice.posted': 'Entered an item in the books', 'invoice.export': 'Downloaded invoices for the books', 'dues.report': 'Sent a delinquency report', 'dues.action': 'Recorded a step on a past-due account', 'dues.export': 'Downloaded the delinquency list',
   'project.create': 'Created a project', 'project.update': 'Updated a project', 'project.quote.add': 'Added a quote', 'project.quote.withdraw': 'Removed a quote', 'project.select': 'Selected a quote', 'project.stage': 'Moved a project',
   'thread.create': 'Started a thread', 'thread.decision': 'Recorded a decision', 'thread.access': 'Changed thread access', 'thread.archive': 'Archived a thread',
   'parking.request': 'Requested a parking pass', 'parking.issue': 'Issued a parking pass', 'parking.deny': 'Denied a parking pass', 'parking.revoke': 'Revoked a parking pass',
