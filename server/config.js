@@ -1,0 +1,39 @@
+// Reads settings from environment variables. A local .env file (never committed) is
+// loaded for development; on Hostinger the variables are set in hPanel.
+const fs = require('fs');
+const path = require('path');
+
+const envFile = path.join(__dirname, '..', '.env');
+if (fs.existsSync(envFile)) {
+  for (const line of fs.readFileSync(envFile, 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/);
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '');
+  }
+}
+
+const env = process.env;
+module.exports = {
+  port: Number(env.PORT || 3000),
+  appName: env.APP_NAME || 'HOA Hub',
+  baseUrl: (env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''),
+  sessionSecret: env.SESSION_SECRET || 'dev-only-secret-change-me',
+  cronSecret: env.CRON_SECRET || '',
+  isProd: env.NODE_ENV === 'production',
+  db: {
+    // On Hostinger 'localhost' can resolve to IPv6; the database listens on 127.0.0.1.
+    host: !env.DB_HOST || env.DB_HOST === 'localhost' ? '127.0.0.1' : env.DB_HOST,
+    port: Number(env.DB_PORT || 3306),
+    user: env.DB_USER || 'hoahub',
+    password: env.DB_PASSWORD || '',
+    database: env.DB_NAME || 'hoahub',
+  },
+  uploadDir: env.UPLOAD_DIR || path.join(__dirname, '..', '..', 'hoa-hub-uploads'),
+  maxUploadMb: Number(env.MAX_UPLOAD_MB || 25),
+  smtp: {
+    host: env.SMTP_HOST || '',
+    port: Number(env.SMTP_PORT || 465),
+    user: env.SMTP_USER || '',
+    pass: env.SMTP_PASS || '',
+    from: env.SMTP_FROM || env.SMTP_USER || '',
+  },
+};

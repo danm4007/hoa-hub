@@ -1,0 +1,6 @@
+node_modules/
+client/dist/
+.env
+*.log
+client/public/icon-192.png
+client/public/icon-512.png
