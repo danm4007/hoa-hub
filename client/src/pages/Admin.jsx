@@ -167,6 +167,19 @@ export function Settings() {
         ))}
       </div>
       <button className="btn block mt" disabled={a.busy} onClick={() => save()}>Save settings</button>
+      <Label>Email</Label>
+      <div className="card">
+        {data.email.configured ? (
+          <>
+            <div className="sub">Notices and invitations are sent from <b>{data.email.from}</b>.</div>
+            <button className="btn secondary block mt" disabled={a.busy} onClick={() => a.run(async () => {
+              const r = await api.post(`/api${base}/settings/test-email`, {});
+              if (r.status === 'sent') toast(`Test email sent to ${r.to}. Check your inbox (and spam).`);
+              else throw new Error(`The test email did not send: ${r.error || r.status}`);
+            })}>Send me a test email</button>
+          </>
+        ) : <div className="sub">Email is not set up yet. Invitations show a link to copy, and notices are recorded with letters to mail.</div>}
+      </div>
       <Label>Homes</Label>
       <form className="card" onSubmit={(e) => { e.preventDefault(); a.run(async () => { const r = await api.post(`/api${base}/units`, { labels: units }); toast(`${r.added} home(s) added.`); setUnits(''); }); }}>
         <Field label="Add homes" hint="One unit name or address per line. Existing ones are skipped."><textarea className="in" value={units} onChange={(e) => setUnits(e.target.value)} /></Field>
@@ -221,7 +234,7 @@ const ACTION_LABELS = {
   'project.create': 'Created a project', 'project.update': 'Updated a project', 'project.quote.add': 'Added a quote', 'project.quote.withdraw': 'Removed a quote', 'project.select': 'Selected a quote', 'project.stage': 'Moved a project',
   'thread.create': 'Started a thread', 'thread.decision': 'Recorded a decision', 'thread.access': 'Changed thread access', 'thread.archive': 'Archived a thread',
   'parking.request': 'Requested a parking pass', 'parking.issue': 'Issued a parking pass', 'parking.deny': 'Denied a parking pass', 'parking.revoke': 'Revoked a parking pass',
-  'records.folder.create': 'Created a folder',
+  'records.folder.create': 'Created a folder', 'email.test': 'Sent a test email',
 };
 
 export function Activity() {
