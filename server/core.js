@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = () => ({
   projects: { ownersSeeQuotes: false },
   meetings: { boardNoticeHours: 48, ownerNoticeDays: 14 },
   dues: { paymentUrl: '', paymentLabel: 'Pay HOA dues', reportEveryDays: 31 },
+  insurance: { ownersRequired: false, requirement: '' },
 });
 
 function publicUser(u) {
@@ -67,7 +68,7 @@ function associationContext(modules) {
     if (!ms.length) fail(403, 'You do not have access to this HOA.');
     const saved = L.parseJson(a.settings, {});
     const def = DEFAULT_SETTINGS();
-    a.settings = { ...def, ...saved, dues: { ...def.dues, ...(saved.dues || {}) } };
+    a.settings = { ...def, ...saved, dues: { ...def.dues, ...(saved.dues || {}) }, insurance: { ...def.insurance, ...(saved.insurance || {}) } };
     a.enabled = L.parseJson(a.enabled_modules, modules.map((m) => m.key));
     ms.sort((x, y) => ROLE_RANK[y.role] - ROLE_RANK[x.role]);
     const primary = ms[0];
@@ -369,7 +370,7 @@ function buildCoreRouter(modules) {
     req.need('settings.manage');
     const s = req.a.settings;
     res.json({
-      name: req.a.name, timezone: req.a.timezone, invoiceRule: s.invoiceRule, parking: s.parking, projects: s.projects, meetings: s.meetings, dues: s.dues,
+      name: req.a.name, timezone: req.a.timezone, invoiceRule: s.invoiceRule, parking: s.parking, projects: s.projects, meetings: s.meetings, dues: s.dues, insurance: s.insurance,
       lookupUrl: `${config.baseUrl}/lookup/${s.parking.lookupToken}`,
       modules: modules.map((m) => ({ key: m.key, name: m.name, enabled: req.a.enabled.includes(m.key) })),
       email: { configured: !!config.smtp.host, from: config.smtp.from.replace(/^.*<|>$/g, '') || null },
@@ -404,6 +405,7 @@ function buildCoreRouter(modules) {
       if (url && !/^https:\/\/[^\s]+$/i.test(url)) fail(400, 'The dues payment link must start with https://');
       s.dues = { ...s.dues, paymentUrl: url, paymentLabel: str(b.dues.paymentLabel, 60) || 'Pay HOA dues' };
     }
+    if (b.insurance) s.insurance = { ...s.insurance, ownersRequired: !!b.insurance.ownersRequired, requirement: str(b.insurance.requirement, 1000) };
     let enabled = req.a.enabled;
     if (Array.isArray(b.modules)) enabled = modules.map((m) => m.key).filter((k) => b.modules.includes(k));
     const name = b.name ? str(b.name, 160) : req.a.name;
