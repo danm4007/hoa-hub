@@ -39,6 +39,7 @@ async function main() {
 
   // Simple guard against cross-site form posts: JSON API calls must come from our own pages.
   app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store'); // never let a CDN or browser keep API answers
     if (req.method === 'GET' || req.method === 'HEAD') return next();
     const origin = req.get('origin');
     if (origin && config.isProd && !config.baseUrl.startsWith(origin)) return res.status(403).json({ error: 'Blocked request.' });
@@ -86,8 +87,13 @@ async function main() {
   // The web app
   const dist = path.join(__dirname, '..', 'client', 'dist');
   if (fs.existsSync(dist)) {
-    app.use(express.static(dist, { index: false, maxAge: '1h' }));
-    app.get('*', (req, res) => res.sendFile(path.join(dist, 'index.html')));
+    // Built files have a fingerprint in their name, so they can be cached for good. The page itself
+    // must always be checked again, so an update shows up right away.
+    app.use(express.static(dist, {
+      index: false,
+      setHeaders: (res, file) => res.setHeader('Cache-Control', file.includes(`${path.sep}assets${path.sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache'),
+    }));
+    app.get('*', (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(dist, 'index.html')); });
   }
 
   app.use((err, req, res, next) => {
