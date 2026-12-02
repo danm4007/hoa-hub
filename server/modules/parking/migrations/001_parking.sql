@@ -1,0 +1,22 @@
+CREATE TABLE IF NOT EXISTS parking_passes (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  association_id INT NOT NULL,
+  unit_id INT NULL,
+  requested_by INT NULL,
+  plate VARCHAR(20) NOT NULL,
+  plate_norm VARCHAR(20) NOT NULL,
+  plate_state VARCHAR(4) NULL,
+  vehicle VARCHAR(120) NULL,
+  kind VARCHAR(20) NOT NULL DEFAULT 'guest',
+  starts_on DATE NOT NULL,
+  ends_on DATE NOT NULL,
+  status VARCHAR(20) NOT NULL DEFAULT 'pending',
+  pass_no VARCHAR(30) NULL,
+  note VARCHAR(255) NULL,
+  decided_by INT NULL,
+  decided_at DATETIME NULL,
+  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+  KEY k_assoc (association_id, status),
+  KEY k_plate (association_id, plate_norm),
+  FOREIGN KEY (association_id) REFERENCES associations(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
