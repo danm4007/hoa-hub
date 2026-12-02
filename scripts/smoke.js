@@ -157,6 +157,102 @@ function client() {
   r = await tenant.get(`${A}/context`);
   assert(!r.data.association.duesPayment, 'tenant does not');
 
+  const anon = client();
+  // Insurance: HOA policies with renewal alerts, owners' policies per home, vendor certificates
+  const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  r = await tenant.get(`${A}/context`);
+  assert(!r.data.modules.some((m) => m.key === 'insurance'), 'tenant has no insurance');
+  const pol = new FormData();
+  pol.append('coverage', 'property'); pol.append('carrier', 'Coastal Mutual'); pol.append('policyNumber', 'CP-100'); pol.append('premium', '84,000');
+  pol.append('startsOn', day(-320)); pol.append('endsOn', day(45)); pol.append('limits', '$28,500,000 buildings');
+  pol.append('file', new Blob(['%PDF property policy'], { type: 'application/pdf' }), 'property.pdf');
+  r = await board.form(`${A}/insurance/policies`, pol);
+  assert(r.data.ok, 'policy add ' + JSON.stringify(r.data));
+  const polId = r.data.id;
+  r = await owner.get(`${A}/insurance`);
+  assert(r.data.policies.length === 1 && r.data.policies[0].premium === null && r.data.policies[0].status === 'renewal' && r.data.can.uploadOwn && !r.data.can.owners, 'owner sees HOA policy without premium ' + JSON.stringify(r.data.policies));
+  const polFile = r.data.policies[0].fileId;
+  r = await owner.get(`${A}/files/${polFile}`);
+  assert(r.status === 200, 'owner opens HOA policy');
+  r = await tenant.get(`${A}/files/${polFile}`);
+  assert(r.status === 404, 'tenant cannot open HOA policy: ' + r.status);
+  r = await bk.get(`${A}/insurance`);
+  assert(r.data.policies[0].premium === '$84,000' && r.data.can.vendors && !r.data.can.owners, 'bookkeeper sees premium');
+  r = await board.get(`${A}/home`);
+  assert(r.data.alerts.some((a) => /HOA Property \(buildings\) policy renews in 4[45] days/.test(a.text)), 'renewal alert ' + JSON.stringify(r.data.alerts));
+  r = await board.post(`${A}/settings`, { insurance: { ownersRequired: true, requirement: 'Full replacement cost; list the HOA as additional interest.' } });
+  assert(r.data.ok, 'insurance settings');
+  r = await board.get(`${A}/insurance/owners`);
+  assert(r.data.counts.homes === 186 && r.data.counts.missing === 186, 'all homes missing ' + JSON.stringify(r.data.counts));
+  r = await board.get(`${A}/home`);
+  assert(r.data.alerts.some((a) => /186 of 186 homes have no current insurance policy/.test(a.text)), 'owner gap alert');
+  r = await owner.get(`${A}/home`);
+  assert(r.data.alerts.some((a) => /Upload your home insurance policy/.test(a.text)), 'owner asked to upload');
+  const up = (ends, withFile = true) => { const f = new FormData(); f.append('type', 'ho3'); f.append('carrier', 'Gulf Home Ins.'); f.append('policyNumber', 'HO-7788'); f.append('endsOn', ends); f.append('hoaListed', '1'); if (withFile) f.append('file', new Blob(['%PDF declarations'], { type: 'application/pdf' }), 'dec.pdf'); return f; };
+  r = await owner.form(`${A}/insurance/mine`, up(day(-3)));
+  assert(r.status === 400, 'ended policy refused');
+  r = await owner.form(`${A}/insurance/mine`, up(day(200), false));
+  assert(r.status === 400, 'declarations page required');
+  r = await owner.form(`${A}/insurance/mine`, up(day(200)));
+  assert(r.data.ok, 'owner upload ' + JSON.stringify(r.data));
+  const opId = r.data.id;
+  r = await owner.get(`${A}/insurance`);
+  assert(r.data.mine.status === 'current' && r.data.requirement.text.startsWith('Full replacement'), 'owner on file');
+  const ownFile = r.data.mine.policies[0].fileId;
+  r = await owner2.get(`${A}/files/${ownFile}`);
+  assert(r.status === 404, 'other owner cannot open the policy');
+  r = await manager.get(`${A}/files/${ownFile}`);
+  assert(r.status === 200, 'manager opens owner policy');
+  r = await owner2.get(`${A}/insurance/owners`);
+  assert(r.status === 403, 'owner cannot list homes');
+  r = await board.post(`${A}/insurance/owners/${opId}/send-back`, { note: 'This is the quote, not the declarations page' });
+  assert(r.data.ok, 'send back');
+  r = await owner.get(`${A}/home`);
+  assert(r.data.alerts.some((a) => /asked for a new copy of your home policy: This is the quote/.test(a.text)), 'owner told to re-upload');
+  r = await board.get(`${A}/insurance/owners`);
+  assert(r.data.counts.rejected === 1 && r.data.homes.find((x) => x.unit === 'Unit 112').status === 'rejected', 'sent back counted');
+  r = await owner.form(`${A}/insurance/mine`, up(day(20)));
+  assert(r.data.ok, 're-upload');
+  r = await board.get(`${A}/insurance/owners`);
+  assert(r.data.counts.expiring === 1 && r.data.counts.rejected === 0 && r.data.homes.find((x) => x.unit === 'Unit 112').owners === 'Olivia Owner', 'expiring soon ' + JSON.stringify(r.data.counts));
+  r = await board.post(`${A}/insurance/owners/request`, {});
+  assert(r.data.ok && r.data.homes === 185 && r.data.people === 1 && r.data.noAccount === 184, 'ask owners ' + JSON.stringify(r.data));
+  r = await owner2.get(`${A}/home`);
+  assert(r.data.notifications.some((n) => /Please upload your home insurance policy/.test(n.title)), 'owner2 asked');
+  r = await board.post(`${A}/insurance/owners/request`, {});
+  assert(r.status === 400, 'one request a day');
+  r = await board.get(`${A}/insurance/owners.csv`);
+  assert(r.data.includes('Unit 112,Ends soon,Homeowners (HO-3),Gulf Home Ins.,HO-7788'), 'owner csv ' + String(r.data).slice(0, 200));
+  // Vendor certificates
+  const vc = (ends, who = 'Landscaping Co.') => { const f = new FormData(); f.append('vendor', who); f.append('coverages', 'gl,workers'); f.append('endsOn', ends); f.append('hoaInsured', '1'); return f; };
+  r = await bk.form(`${A}/insurance/vendors`, vc(day(-2)));
+  assert(r.status === 403, 'bookkeeper cannot add certificates');
+  r = await manager.form(`${A}/insurance/vendors`, vc(day(-2), 'landscaping co. '));
+  assert(r.data.ok, 'vendor cert');
+  r = await board.get(`${A}/invoices/${invId}`);
+  assert(r.data.vendorInsurance && r.data.vendorInsurance.status === 'expired', 'invoice warns about expired certificate ' + JSON.stringify(r.data.vendorInsurance));
+  r = await board.get(`${A}/home`);
+  assert(r.data.alerts.some((a) => /1 vendor certificate has expired/.test(a.text)), 'vendor alert');
+  r = await manager.form(`${A}/insurance/vendors`, vc(day(300)));
+  r = await bk.get(`${A}/insurance/vendors`);
+  assert(r.data.certificates.length === 1 && r.data.certificates[0].status === 'current' && r.data.certificates[0].coverages.join() === "General liability,Workers' compensation", 'new certificate replaces old');
+  r = await owner.get(`${A}/insurance/vendors`);
+  assert(r.status === 403, 'owner cannot see vendors');
+  // Reminders run on the schedule; run it twice and check each goes out once.
+  for (let k = 0; k < 2; k++) { r = await anon.post(`/api/cron/tick?key=${process.env.CRON_SECRET}`, {}); assert(r.data.ok, 'tick ' + JSON.stringify(r.data)); }
+  r = await board.get(`${A}/home`);
+  assert(r.data.notifications.filter((n) => /HOA Property \(buildings\) policy \(Coastal Mutual\) renews in/.test(n.title)).length === 1, 'one renewal reminder');
+  r = await owner.get(`${A}/home`);
+  assert(r.data.notifications.filter((n) => /Your home insurance policy ends/.test(n.title)).length === 1, 'one owner reminder');
+  // Renewal keeps the old policy in the history
+  const ren = new FormData(); ren.append('coverage', 'property'); ren.append('carrier', 'Coastal Mutual'); ren.append('renewOf', String(polId)); ren.append('startsOn', day(45)); ren.append('endsOn', day(410));
+  r = await manager.form(`${A}/insurance/policies`, ren);
+  assert(r.data.ok, 'renewal');
+  r = await board.get(`${A}/insurance`);
+  assert(r.data.policies.length === 1 && r.data.policies[0].status === 'current' && r.data.pastPolicies.length === 1, 'renewed');
+  r = await board.get(`${A}/home`);
+  assert(!r.data.alerts.some((a) => /policy renews in/.test(a.text)) && r.data.notifications.some((n) => /Renewal added: HOA Property/.test(n.title)), 'renewal clears alert, board told');
+
   // Meetings: create, check reminders, send notice, proof
   const d = new Date(Date.now() + 15 * 86400000);
   const local = d.toISOString().slice(0, 10) + 'T18:30';
@@ -212,7 +308,6 @@ function client() {
   assert(r.data.results[0].status === 'valid', 'lookup valid ' + JSON.stringify(r.data));
   r = await board.get(`${A}/settings`);
   const lookupTok = r.data.lookupUrl.split('/lookup/')[1];
-  const anon = client();
   r = await anon.get(`/api/public/parking/lookup/${lookupTok}?plate=abc`);
   assert(r.data.results && r.data.results[0].passNo, 'public lookup');
 
