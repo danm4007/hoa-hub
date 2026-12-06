@@ -13,7 +13,7 @@ const DEFAULT_FOLDERS = [
   { slug: 'insurance', name: 'Insurance', description: 'Current policies and certificates', visibility: 'owners', retention: '7 years', sort: 40 },
   { slug: 'rules', name: 'Community rules & forms', description: 'Rules, pool and parking policies, forms', visibility: 'residents', retention: 'Permanent', sort: 50 },
   { slug: 'contracts', name: 'Vendor contracts & quotes', description: 'Contracts, renewals, bids, insurance certificates', visibility: 'staff', retention: '7 years', sort: 60, years: 1 },
-  { slug: 'invoices', name: 'Invoices & payments', description: 'Vendor invoices and payment records', visibility: 'staff', retention: '7 years', sort: 70 },
+  { slug: 'invoices', name: 'Invoices & payments', description: 'Vendor invoices and payment records', visibility: 'staff', retention: '7 years', sort: 70, years: 1 },
   { slug: 'rentals', name: 'Rental & sale files', description: 'Leases, applications, approvals, estoppels', visibility: 'staff', retention: '7 years', sort: 80 },
   { slug: 'board', name: 'Board only', description: 'Executive session notes and board working files', visibility: 'board', retention: '7 years', sort: 90 },
   { slug: 'legal', name: 'Attorney correspondence', description: 'Privileged. Never shown to owners or management', visibility: 'privileged', retention: 'Permanent', sort: 100 },
@@ -243,6 +243,8 @@ module.exports = {
       if (f.year_folders) await ensureYear(f.id, year, req.user.id);
       res.json({ ok: true, id });
     }));
+
+    require('./import')(r, { subfolderPath, ensureYear });
 
     r.post('/files/:id/archive', wrap(async (req, res) => {
       req.need('records.archive');
