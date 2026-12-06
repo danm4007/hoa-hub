@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, Page, Badge, Label, Loading, ErrorBox, Field, Empty, Icon, RowLink, FileLink, useLoad, useAction, useHoa, useBase, useToast, confirmAsk } from '../ui';
 import { fmtDate } from '../api';
 
@@ -10,7 +10,10 @@ export function RecordsHome() {
   const h = useHoa(); const base = useBase(); const toast = useToast();
   const { data, error, reload } = useLoad(() => api.get(`/api${base}/records`), [base]);
   const [newFolder, setNewFolder] = useState(null);
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState(null);
   const a = useAction();
+  const search = (e) => { e.preventDefault(); if (q.trim().length < 2) return setFound(null); a.run(async () => setFound((await api.get(`/api${base}/records/search?q=${encodeURIComponent(q.trim())}`)).results)); };
   const resident = ['owner', 'tenant'].includes(h.me.role);
   return (
     <Page title={resident ? 'Documents' : 'Records vault'}>
@@ -20,6 +23,19 @@ export function RecordsHome() {
       <ErrorBox error={error || a.error} />
       {!data ? <Loading /> : (
         <>
+          <form className="wrap" onSubmit={search} style={{ marginBottom: 10 }}>
+            <input className="in" style={{ flex: 1, minWidth: 0 }} type="search" aria-label="Search every folder and year" placeholder="Search all folders and years" value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) setFound(null); }} />
+            <button className="btn secondary">Search</button>
+          </form>
+          {found && (
+            <div className="stack" style={{ marginBottom: 12 }}>
+              {found.length === 0 ? <Empty>No files match "{q}".</Empty> : found.map((x) => (
+                <div key={x.id} className="row row-top"><Icon name="file" color="#0F766E" size={20} />
+                  <div className="grow"><FileLink id={x.id} name={x.name} /><div className="sub small">{x.folderName}{x.year ? ` · ${x.year}` : ''} · {fmtDate(x.at, h.association.timezone)}</div></div>
+                  <Link className="linkbtn small" to={`${base}/records/${x.folderId}${x.year ? `?year=${x.year}` : ''}`}>Folder</Link></div>
+              ))}
+            </div>
+          )}
           <div className="stack">
             {data.folders.map((f) => (
               <RowLink key={f.id} to={`${base}/records/${f.id}`} className="row-top">
@@ -29,7 +45,7 @@ export function RecordsHome() {
                   <div className="sub small">{f.description}</div>
                   <div className="wrap" style={{ marginTop: 6 }}>
                     {!resident && <Badge level={VIS_LEVEL[f.visibility]}>{f.visibilityLabel}</Badge>}
-                    <span className="sub small">{f.fileCount} file{f.fileCount === 1 ? '' : 's'}{f.retention && !resident ? ` · keep ${f.retention.toLowerCase()}` : ''}</span>
+                    {f.yearFolders && <Badge level="info">By year</Badge>}<span className="sub small">{f.fileCount} file{f.fileCount === 1 ? '' : 's'}{f.retention && !resident ? ` · keep ${f.retention.toLowerCase()}` : ''}</span>
                   </div>
                 </div>
               </RowLink>
@@ -42,6 +58,7 @@ export function RecordsHome() {
                 <select className="in" value={newFolder.visibility} onChange={(e) => setNewFolder({ ...newFolder, visibility: e.target.value })}>{data.visibilityOptions.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select>
               </Field>
               <Field label="Keep for"><input className="in" value={newFolder.retention} onChange={(e) => setNewFolder({ ...newFolder, retention: e.target.value })} placeholder="7 years" /></Field>
+              <label className="check"><input type="checkbox" checked={!!newFolder.yearFolders} onChange={(e) => setNewFolder({ ...newFolder, yearFolders: e.target.checked })} /><span>Organize into year folders (2026, 2025, ...)</span></label>
               <div className="wrap mt"><button className="btn" disabled={a.busy}>Create folder</button><button type="button" className="btn secondary" onClick={() => setNewFolder(null)}>Cancel</button></div>
             </form>
           ) : <button className="btn secondary block mt" onClick={() => setNewFolder({ name: '', visibility: 'staff', retention: '7 years' })}>New folder</button>)}
@@ -62,41 +79,71 @@ export function RecordsHome() {
 
 export function RecordsFolder() {
   const { fid } = useParams();
+  const [sp, setSp] = useSearchParams();
+  const year = sp.get('year') || '';
   const h = useHoa(); const base = useBase(); const tz = h.association.timezone; const toast = useToast();
   const [showArchived, setShowArchived] = useState(false);
-  const { data, error, reload } = useLoad(() => api.get(`/api${base}/records/folders/${fid}${showArchived ? '?archived=1' : ''}`), [base, fid, showArchived]);
+  const [newYear, setNewYear] = useState('');
+  const [addingYear, setAddingYear] = useState(false);
+  const { data, error, reload } = useLoad(() => api.get(`/api${base}/records/folders/${fid}?${year ? `year=${year}&` : ''}${showArchived ? 'archived=1' : ''}`), [base, fid, showArchived, year]);
   const a = useAction();
   if (error) return <Page title="Folder" back><ErrorBox error={error} /></Page>;
   if (!data) return <Page title="Folder" back><Loading /></Page>;
+  const inYears = data.yearFolders && !year;
   const upload = (e) => {
     const files = [...e.target.files]; if (!files.length) return;
     a.run(async () => {
-      for (const file of files) { const fd = new FormData(); fd.append('file', file); await api.form(`/api${base}/records/folders/${fid}/upload`, fd); }
-      toast(`${files.length} file${files.length > 1 ? 's' : ''} uploaded.`); e.target.value = ''; reload();
+      for (const file of files) { const fd = new FormData(); fd.append('file', file); if (year) fd.append('year', year); await api.form(`/api${base}/records/folders/${fid}/upload`, fd); }
+      toast(`${files.length} file${files.length > 1 ? 's' : ''} uploaded${year ? ` to ${year}` : ''}.`); e.target.value = ''; reload();
     });
   };
   const archive = (f, archived) => (!archived || confirmAsk(`Archive "${f.name}"? It stays in the HOA's records and can be restored.`)) && a.run(async () => { await api.post(`/api${base}/records/files/${f.id}/archive`, { archived }); reload(); });
+  const destroy = (f) => confirmAsk(`Delete "${f.name}" permanently? This removes the file for good and cannot be undone. It is logged as a creator action.`) && a.run(async () => { await api.post(`/api${base}/records/files/${f.id}/delete`, {}); toast('Deleted permanently.'); reload(); });
+  const addYear = () => a.run(async () => { await api.post(`/api${base}/records/folders/${fid}/years`, { year: newYear }); setAddingYear(false); setNewYear(''); setSp({ year: newYear }); });
+  const backTo = year ? `${base}/records/${fid}` : `${base}/records`;
   return (
-    <Page title={data.folder.name} back={`${base}/records`}>
+    <Page title={year ? `${data.folder.name} · ${year}` : data.folder.name} back={backTo}>
       <div className="sub">{data.folder.description}</div>
       {h.me.role !== 'owner' && h.me.role !== 'tenant' && <div className="wrap mt"><Badge level="mute">{data.folder.visibilityLabel}</Badge>{data.folder.retention && <span className="sub small">Keep {data.folder.retention.toLowerCase()}</span>}</div>}
       <ErrorBox error={a.error} />
-      {data.canUpload && (
-        <label className="btn block mt" style={{ cursor: 'pointer' }}>{a.busy ? 'Uploading…' : 'Upload files'}<input type="file" multiple hidden onChange={upload} /></label>
-      )}
-      <div className="stack mt">
-        {data.files.length === 0 ? <Empty>No files yet.</Empty> : data.files.map((f) => (
-          <div key={f.id} className="row">
-            <Icon name="file" color="#0F766E" size={20} />
-            <div className="grow">
-              <FileLink id={f.id} name={f.name} />
-              <div className="sub small">{fmtDate(f.created_at, tz)} · {size(f.size_bytes)}{f.uploaded_by ? ` · ${f.uploaded_by}` : ''}{f.archived ? ' · archived' : ''}</div>
-            </div>
-            {data.canArchive && <button className="linkbtn small" onClick={() => archive(f, !f.archived)}>{f.archived ? 'Restore' : 'Archive'}</button>}
+      {inYears ? (
+        <>
+          <div className="stack mt">
+            {data.years.map((y) => (
+              <RowLink key={y.year} to={`${base}/records/${fid}?year=${y.year}`} className="row-top">
+                <Icon name="records" color="#0F766E" />
+                <div className="grow"><div className="strong">{y.year}</div><div className="sub small">{y.count} file{y.count === 1 ? '' : 's'}</div></div>
+              </RowLink>
+            ))}
           </div>
-        ))}
-      </div>
-      {data.canArchive && <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /><span>Show archived files</span></label>}
+          {data.canManage && (addingYear ? (
+            <form className="card mt" onSubmit={(e) => { e.preventDefault(); addYear(); }}>
+              <Field label="Add an earlier year" hint="Use this to upload records from past years."><input className="in" required inputMode="numeric" pattern="\d{4}" maxLength={4} placeholder="2019" value={newYear} onChange={(e) => setNewYear(e.target.value)} /></Field>
+              <div className="wrap mt"><button className="btn" disabled={a.busy}>Add year</button><button type="button" className="btn secondary" onClick={() => setAddingYear(false)}>Cancel</button></div>
+            </form>
+          ) : <button className="btn secondary block mt" onClick={() => setAddingYear(true)}>Add an earlier year</button>)}
+        </>
+      ) : (
+        <>
+          {data.canUpload && (
+            <label className="btn block mt" style={{ cursor: 'pointer' }}>{a.busy ? 'Uploading…' : year ? `Upload to ${year}` : 'Upload files'}<input type="file" multiple hidden onChange={upload} /></label>
+          )}
+          <div className="stack mt">
+            {data.files.length === 0 ? <Empty>No files yet.</Empty> : data.files.map((f) => (
+              <div key={f.id} className="row">
+                <Icon name="file" color="#0F766E" size={20} />
+                <div className="grow">
+                  <FileLink id={f.id} name={f.name} />
+                  <div className="sub small">{fmtDate(f.created_at, tz)} · {size(f.size_bytes)}{f.uploaded_by ? ` · ${f.uploaded_by}` : ''}{f.archived ? ' · archived' : ''}</div>
+                </div>
+                {data.canArchive && <button className="linkbtn small" onClick={() => archive(f, !f.archived)}>{f.archived ? 'Restore' : 'Archive'}</button>}
+                {data.isCreator && f.deletable && <button className="linkbtn small" style={{ color: '#B42318' }} onClick={() => destroy(f)}>Delete</button>}
+              </div>
+            ))}
+          </div>
+          {data.canArchive && <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /><span>Show archived files</span></label>}
+        </>
+      )}
     </Page>
   );
 }

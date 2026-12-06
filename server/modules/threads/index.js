@@ -41,13 +41,14 @@ module.exports = {
   routes(r) {
     r.get('/', wrap(async (req, res) => {
       req.need('threads.view');
-      const rows = await db.q(`SELECT t.*, (SELECT COUNT(*) FROM thread_messages x WHERE x.thread_id=t.id) AS n,
-          (SELECT CONCAT(COALESCE(u.name,'Someone'), ': ', LEFT(x.body, 140)) FROM thread_messages x LEFT JOIN users u ON u.id=x.user_id WHERE x.thread_id=t.id ORDER BY x.id DESC LIMIT 1) AS last
-        FROM threads t WHERE t.association_id=? AND t.archived=0 ORDER BY t.last_activity_at DESC`, [req.a.id]);
+      const showArchived = req.query.archived === '1' && req.can('threads.archive');
+      const rows = await db.q(`SELECT t.*, (SELECT COUNT(*) FROM thread_messages x WHERE x.thread_id=t.id AND x.removed_at IS NULL) AS n,
+          (SELECT CONCAT(COALESCE(u.name,'Someone'), ': ', LEFT(x.body, 140)) FROM thread_messages x LEFT JOIN users u ON u.id=x.user_id WHERE x.thread_id=t.id AND x.removed_at IS NULL ORDER BY x.id DESC LIMIT 1) AS last
+        FROM threads t WHERE t.association_id=? AND t.archived=? ORDER BY t.last_activity_at DESC`, [req.a.id, showArchived ? 1 : 0]);
       res.json({
         threads: rows.filter((t) => canSee(req, t)).map((t) => ({ id: t.id, topic: t.topic, access: t.access, accessLabel: ACCESS[t.access].label, messages: t.n, last: t.last, decided: !!t.decision, lastActivity: L.iso(t.last_activity_at) })),
         accessOptions: Object.entries(ACCESS).map(([k, v]) => ({ key: k, label: v.label })),
-        canCreate: req.can('threads.create'),
+        canCreate: req.can('threads.create'), canArchive: req.can('threads.archive'), archived: showArchived,
       });
     }));
 
@@ -66,14 +67,19 @@ module.exports = {
 
     r.get('/:id(\\d+)', wrap(async (req, res) => {
       const t = await load(req, req.params.id);
-      const msgs = await db.q(`SELECT x.id, x.body, x.file_id, x.created_at, x.user_id, u.name, f.name AS file_name,
+      const msgs = await db.q(`SELECT x.id, x.body, x.file_id, x.created_at, x.user_id, x.removed_at, u.name, f.name AS file_name,
           (SELECT m.role FROM memberships m WHERE m.user_id=x.user_id AND m.association_id=? ORDER BY FIELD(m.role,'board','manager','attorney','owner','tenant') LIMIT 1) AS role,
           (SELECT m.title FROM memberships m WHERE m.user_id=x.user_id AND m.association_id=? AND m.title IS NOT NULL LIMIT 1) AS title
         FROM thread_messages x LEFT JOIN users u ON u.id=x.user_id LEFT JOIN files f ON f.id=x.file_id WHERE x.thread_id=? ORDER BY x.id`, [req.a.id, req.a.id, t.id]);
       const decider = t.decided_by ? await db.one('SELECT name FROM users WHERE id=?', [t.decided_by]) : null;
+      const canArchive = req.can('threads.archive');
       res.json({
-        thread: { id: t.id, topic: t.topic, access: t.access, accessLabel: ACCESS[t.access].label, decision: t.decision, decidedAt: L.iso(t.decided_at), decidedBy: decider && decider.name },
-        messages: msgs.map((x) => ({ id: x.id, body: x.body, by: x.name || 'Someone', role: x.role, title: x.title, mine: x.user_id === req.user.id, at: L.iso(x.created_at), fileId: x.file_id, fileName: x.file_name })),
+        thread: { id: t.id, topic: t.topic, access: t.access, accessLabel: ACCESS[t.access].label, decision: t.decision, decidedAt: L.iso(t.decided_at), decidedBy: decider && decider.name, archived: !!t.archived },
+        // Removed messages show as removed to everyone except those who can restore them.
+        messages: msgs.map((x) => ({ id: x.id, by: x.name || 'Someone', role: x.role, title: x.title, mine: x.user_id === req.user.id, at: L.iso(x.created_at),
+          removed: !!x.removed_at, body: x.removed_at && !canArchive ? '' : x.body, fileId: x.removed_at && !canArchive ? null : x.file_id, fileName: x.removed_at && !canArchive ? null : x.file_name,
+          canRemove: !x.removed_at && (canArchive || x.user_id === req.user.id), canRestore: !!x.removed_at && canArchive })),
+        canArchive, isCreator: req.creator, canPostOwn: true,
         accessOptions: Object.entries(ACCESS).map(([k, v]) => ({ key: k, label: v.label })),
         canDecide: req.can('threads.decide'), canChangeAccess: req.can('threads.create'),
       });
@@ -81,6 +87,7 @@ module.exports = {
 
     r.post('/:id(\\d+)/messages', L.upload.single('file'), wrap(async (req, res) => {
       const t = await load(req, req.params.id);
+      if (t.archived) fail(400, 'This thread is archived. Restore it to reply.');
       const body = str(req.body.body, 8000);
       if (!body && !req.file) fail(400, 'Write a message or attach a file.');
       const fileId = req.file ? await L.saveFile(req, req.file, { module: 'threads', visibility: 'board' }) : null;
@@ -112,12 +119,73 @@ module.exports = {
       res.json({ ok: true });
     }));
 
+    // Archive hides a thread from everyone but keeps it, and it can be restored. Board admins can archive any thread;
+    // the person who started a thread can archive their own.
     r.post('/:id(\\d+)/archive', wrap(async (req, res) => {
-      req.need('threads.create');
       const t = await load(req, req.params.id);
-      await db.q('UPDATE threads SET archived=1 WHERE id=?', [t.id]);
-      await L.audit(req, 'thread.archive', 'thread', t.id);
+      if (!req.can('threads.archive') && !(req.can('threads.create') && t.created_by === req.user.id)) fail(403, 'Only a board admin or the person who started this thread can archive it.');
+      await db.q('UPDATE threads SET archived=1, archived_at=UTC_TIMESTAMP(), archived_by=? WHERE id=?', [req.user.id, t.id]);
+      await L.audit(req, 'thread.archive', 'thread', t.id, { topic: t.topic });
+      res.json({ ok: true });
+    }));
+
+    r.post('/:id(\\d+)/restore', wrap(async (req, res) => {
+      req.need('threads.archive');
+      const t = await load(req, req.params.id);
+      await db.q('UPDATE threads SET archived=0, archived_at=NULL, archived_by=NULL WHERE id=?', [t.id]);
+      await L.audit(req, 'thread.restore', 'thread', t.id, { topic: t.topic });
+      res.json({ ok: true });
+    }));
+
+    async function loadMessage(req, t) {
+      const m = await db.one('SELECT * FROM thread_messages WHERE id=? AND thread_id=?', [req.params.mid, t.id]);
+      if (!m) fail(404, 'Message not found.');
+      return m;
+    }
+    r.post('/:id(\\d+)/messages/:mid(\\d+)/remove', wrap(async (req, res) => {
+      const t = await load(req, req.params.id);
+      const m = await loadMessage(req, t);
+      if (!req.can('threads.archive') && m.user_id !== req.user.id) fail(403, 'You can only remove your own messages.');
+      await db.q('UPDATE thread_messages SET removed_at=UTC_TIMESTAMP(), removed_by=? WHERE id=?', [req.user.id, m.id]);
+      await L.audit(req, 'thread.message.remove', 'thread', t.id, { messageId: m.id });
+      res.json({ ok: true });
+    }));
+    r.post('/:id(\\d+)/messages/:mid(\\d+)/restore', wrap(async (req, res) => {
+      req.need('threads.archive');
+      const t = await load(req, req.params.id);
+      const m = await loadMessage(req, t);
+      await db.q('UPDATE thread_messages SET removed_at=NULL, removed_by=NULL WHERE id=?', [m.id]);
+      await L.audit(req, 'thread.message.restore', 'thread', t.id, { messageId: m.id });
+      res.json({ ok: true });
+    }));
+
+    // The app creator only: delete a thread (or one message) for good, including attachments.
+    r.post('/:id(\\d+)/delete', wrap(async (req, res) => {
+      req.needCreator();
+      const t = await load(req, req.params.id);
+      const msgs = await db.q('SELECT * FROM thread_messages WHERE thread_id=?', [t.id]);
+      await L.audit(req, 'thread.delete', 'thread', t.id, { topic: t.topic, messages: msgs.length });
+      for (const m of msgs) await dropMessageFile(req, m);
+      await db.q('DELETE FROM thread_messages WHERE thread_id=?', [t.id]);
+      await db.q('DELETE FROM threads WHERE id=?', [t.id]);
+      res.json({ ok: true });
+    }));
+    r.post('/:id(\\d+)/messages/:mid(\\d+)/delete', wrap(async (req, res) => {
+      req.needCreator();
+      const t = await load(req, req.params.id);
+      const m = await loadMessage(req, t);
+      await L.audit(req, 'thread.message.delete', 'thread', t.id, { messageId: m.id });
+      await db.q('DELETE FROM thread_messages WHERE id=?', [m.id]);
+      await dropMessageFile(req, m);
       res.json({ ok: true });
     }));
   },
 };
+
+async function dropMessageFile(req, m) {
+  if (!m.file_id) return;
+  const f = await db.one('SELECT * FROM files WHERE id=? AND association_id=?', [m.file_id, req.a.id]);
+  if (!f) return;
+  await db.q('DELETE FROM files WHERE id=?', [f.id]);
+  await L.purgeFileBytes(f);
+}

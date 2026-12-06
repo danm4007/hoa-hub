@@ -240,7 +240,9 @@ module.exports = {
       if (!m) fail(404, 'Meeting not found.');
       if (!req.file) fail(400, 'Choose the minutes file.');
       const folder = await records.folderBySlug(req.a.id, 'meetings');
-      const fid = await L.saveFile(req, req.file, { folderId: folder ? folder.id : null, module: 'meetings', visibility: 'owners' });
+      const year = L.yearIn(L.fromSql(m.starts_at), req.a.timezone); // minutes are filed under the year of the meeting
+      const fid = await L.saveFile(req, req.file, { folderId: folder ? folder.id : null, module: 'meetings', visibility: 'owners', year });
+      if (folder) await records.ensureYear(folder.id, year, req.user.id);
       await db.q('UPDATE meetings SET minutes_file_id=? WHERE id=?', [fid, m.id]);
       res.json({ ok: true, fileId: fid });
     }));

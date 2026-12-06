@@ -30,9 +30,18 @@ function str(v, max = 255, { required = false, label = 'This field' } = {}) {
 }
 
 async function audit(req, action, entity, entityId, details) {
-  await db.q('INSERT INTO audit_log (association_id, user_id, action, entity, entity_id, details) VALUES (?,?,?,?,?,?)', [
-    req.a ? req.a.id : null, req.user ? req.user.id : null, action, entity || null, entityId || null, details ? JSON.stringify(details) : null,
+  await db.q('INSERT INTO audit_log (association_id, user_id, action, entity, entity_id, details, by_creator) VALUES (?,?,?,?,?,?,?)', [
+    req.a ? req.a.id : (req.auditAssociationId || null), req.user ? req.user.id : null, action, entity || null, entityId || null, details ? JSON.stringify(details) : null,
+    req.creator ? 1 : 0,
   ]);
+}
+
+// The app's creator: you, the person who runs the installation. Works across every HOA that has not
+// switched creator support access off.
+function isCreator(user) {
+  if (!user) return false;
+  if (config.creatorEmails.length) return config.creatorEmails.includes(String(user.email || '').toLowerCase());
+  return !!user.is_creator;
 }
 
 // Notify everyone in an HOA who has one of the given roles (in-app).
@@ -87,14 +96,23 @@ const upload = multer({
   }),
   limits: { fileSize: config.maxUploadMb * 1024 * 1024 },
 });
-async function saveFile(req, file, { folderId = null, module = null, visibility = 'staff' } = {}) {
+// The calendar year of a date in the HOA's time zone.
+const yearIn = (date, tz) => Number(new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'America/New_York', year: 'numeric' }).format(date || new Date()));
+
+// Files filed in a folder also carry a year, so folders can be organized by year.
+async function saveFile(req, file, { folderId = null, module = null, visibility = 'staff', year = null } = {}) {
   if (!file) return null;
   const key = path.relative(config.uploadDir, file.path);
+  const yr = Number(year) || yearIn(new Date(), req.a.timezone);
   const r = await db.q(
-    'INSERT INTO files (association_id, folder_id, module, name, mime, size_bytes, storage_key, visibility, uploaded_by) VALUES (?,?,?,?,?,?,?,?,?)',
-    [req.a.id, folderId, module, file.originalname.slice(0, 255), file.mimetype, file.size, key, visibility, req.user.id]);
-  await audit(req, 'file.upload', 'file', r.insertId, { name: file.originalname, module, folderId });
+    'INSERT INTO files (association_id, folder_id, module, name, mime, size_bytes, storage_key, visibility, uploaded_by, year) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    [req.a.id, folderId, module, file.originalname.slice(0, 255), file.mimetype, file.size, key, visibility, req.user.id, yr]);
+  await audit(req, 'file.upload', 'file', r.insertId, { name: file.originalname, module, folderId, year: yr });
   return r.insertId;
+}
+// Only the creator may do this: removes the stored bytes as well as the row.
+async function purgeFileBytes(row) {
+  try { fs.unlinkSync(filePath(row)); } catch { /* already gone */ }
 }
 function filePath(row) {
   const p = path.resolve(config.uploadDir, row.storage_key);
@@ -123,4 +141,4 @@ function localToUtc(local, tz) {
 const fmtDateTime = (d, tz) => (d ? (d instanceof Date ? d : fromSql(d)).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 const fmtDate = (d, tz) => (d ? (d instanceof Date ? d : fromSql(d)).toLocaleDateString('en-US', { timeZone: tz, month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
-module.exports = { HttpError, fail, wrap, token, parseJson, toCents, money, str, audit, notifyRoles, notifyUser, sendEmail, upload, saveFile, filePath, fromSql, iso, sqlDate, localToUtc, fmtDateTime, fmtDate };
+module.exports = { HttpError, fail, wrap, token, parseJson, toCents, money, str, audit, isCreator, notifyRoles, notifyUser, sendEmail, upload, saveFile, yearIn, purgeFileBytes, filePath, fromSql, iso, sqlDate, localToUtc, fmtDateTime, fmtDate };

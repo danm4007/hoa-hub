@@ -119,6 +119,7 @@ export function Settings() {
     modules: data.modules.filter((m) => m.enabled).map((m) => m.key),
     duesUrl: (data.dues && data.dues.paymentUrl) || '', duesLabel: (data.dues && data.dues.paymentLabel) || 'Pay HOA dues',
     insRequired: !!(data.insurance && data.insurance.ownersRequired), insRequirement: (data.insurance && data.insurance.requirement) || '',
+    arcDays: (data.arc && data.arc.reviewDays) || 15, creatorAccess: data.creatorAccess !== false,
   };
   const set = (k, v) => setF({ ...s, [k]: v });
   const save = (extra = {}) => a.run(async () => {
@@ -129,6 +130,7 @@ export function Settings() {
       projects: { ownersSeeQuotes: s.ownersSeeQuotes },
       dues: { paymentUrl: s.duesUrl.trim(), paymentLabel: s.duesLabel },
       insurance: { ownersRequired: s.insRequired, requirement: s.insRequirement },
+      arc: { reviewDays: s.arcDays }, creatorAccess: s.creatorAccess,
     });
     toast('Settings saved.'); setF(null); await reload(); h.reloadContext();
   });
@@ -176,6 +178,14 @@ export function Settings() {
         <Field label="What owners must carry" hint="Shown to owners when they upload. Copy it from your declaration or rules, so it matches your documents.">
           <textarea className="in" value={s.insRequirement} onChange={(e) => set('insRequirement', e.target.value)} placeholder="e.g. A homeowners policy covering the full replacement cost of your townhome, with the HOA listed as additional interest" />
         </Field>
+      </div>
+      <Label>Architectural requests</Label>
+      <div className="card">
+        <Field label="Review time (business days)" hint="Owners are told when to expect an answer. Requests past this date show as overdue to the board and manager."><input className="in" type="number" min="1" max="60" value={s.arcDays} onChange={(e) => set('arcDays', e.target.value)} /></Field>
+      </div>
+      <Label>Creator support access</Label>
+      <div className="card">
+        <label className="check" style={{ marginTop: 0 }}><input type="checkbox" checked={s.creatorAccess} onChange={(e) => set('creatorAccess', e.target.checked)} /><span>Let the app's creator sign in to this HOA to help set it up and fix problems. Turn this off to lock them out. Everything they do is marked in the activity log.</span></label>
       </div>
       <Label>Features</Label>
       <div className="card">
@@ -245,7 +255,10 @@ export function Account() {
 const ACTION_LABELS = {
   'setup': 'Set up the HOA', 'invite.accept': 'Accepted an invitation', 'member.invite': 'Invited someone', 'member.update': 'Changed a member',
   'management.remove': 'Removed management access', 'management.restore': 'Restored management access', 'settings.update': 'Changed settings', 'units.add': 'Added homes',
-  'file.upload': 'Uploaded a file', 'file.archive': 'Archived a file', 'file.restore': 'Restored a file', 'export': 'Exported all records',
+  'file.upload': 'Uploaded a file', 'file.delete': 'Deleted a file permanently', 'records.year.add': 'Added a year folder', 'records.folder.years': 'Changed year folders', 'records.folder.delete': 'Deleted a folder',
+  'thread.archive': 'Archived a thread', 'thread.restore': 'Restored a thread', 'thread.delete': 'Deleted a thread permanently', 'thread.message.remove': 'Removed a message', 'thread.message.restore': 'Restored a message', 'thread.message.delete': 'Deleted a message permanently',
+  'creator.access.on': 'Allowed creator support access', 'creator.access.off': 'Turned off creator support access', 'creator.hoa.create': 'Creator set up this HOA',
+  'arc.submit': 'Architectural request submitted', 'arc.info_request': 'Asked for more information on an architectural request', 'arc.approve': 'Approved an architectural request', 'arc.deny': 'Denied an architectural request', 'arc.withdraw': 'Architectural request withdrawn', 'file.archive': 'Archived a file', 'file.restore': 'Restored a file', 'export': 'Exported all records',
   'meeting.create': 'Scheduled a meeting', 'meeting.update': 'Edited a meeting', 'meeting.cancelled': 'Cancelled a meeting', 'meeting.held': 'Marked a meeting held',
   'notice.send': 'Sent a notice', 'notice.letter_mailed': 'Marked a letter mailed', 'notice.letters_mailed': 'Marked letters mailed',
   'invoice.upload': 'Sent an invoice or payment for approval', 'invoice.approve': 'Approved an invoice', 'invoice.reject': 'Rejected an invoice', 'invoice.paid': 'Recorded a payment',
@@ -271,7 +284,7 @@ export function Activity() {
           <table className="t">
             <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
             <tbody>{data.entries.map((e) => (
-              <tr key={e.id}><td className="small">{fmtDateTimeYear(e.created_at, h.association.timezone)}</td><td>{e.user_name || 'System'}</td><td>{ACTION_LABELS[e.action] || e.action}{e.details && (e.details.name || e.details.vendor || e.details.topic || e.details.email || e.details.plate) ? <span className="sub"> · {e.details.name || e.details.vendor || e.details.topic || e.details.email || e.details.plate}</span> : null}</td></tr>
+              <tr key={e.id}><td className="small">{fmtDateTimeYear(e.created_at, h.association.timezone)}</td><td>{e.user_name || 'System'}</td><td>{e.byCreator && <Badge level="warn">Creator</Badge>} {ACTION_LABELS[e.action] || e.action}{e.details && (e.details.name || e.details.vendor || e.details.topic || e.details.email || e.details.plate) ? <span className="sub"> · {e.details.name || e.details.vendor || e.details.topic || e.details.email || e.details.plate}</span> : null}</td></tr>
             ))}</tbody>
           </table>
         </div>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { api, Page, Badge, Icon, Label, Loading, ErrorBox, useLoad, useHoa, useBase } from '../ui';
+import { api, Page, Badge, Icon, Label, Loading, ErrorBox, useLoad, useHoa, useBase, useAuth } from '../ui';
 import { ago } from '../api';
 
 export default function Home() {
@@ -8,11 +8,13 @@ export default function Home() {
   const base = useBase();
   const { data, error, reload } = useLoad(() => api.get(`/api${base}/home`), [base]);
   const me = h.me;
+  const auth = useAuth();
   const greeting = me.unit ? me.unit.label : me.title || me.roleLabel;
   const adminTiles = [];
   if (me.perms['members.view']) adminTiles.push({ to: `${base}/members`, icon: 'members', name: 'People & access', hint: 'Invite, remove, roles' });
   if (me.perms['settings.manage']) adminTiles.push({ to: `${base}/settings`, icon: 'settings', name: 'HOA settings', hint: 'Rules, features, homes' });
   if (me.perms['audit.view']) adminTiles.push({ to: `${base}/activity`, icon: 'activity', name: 'Activity log', hint: 'Every change, time-stamped' });
+  if (auth && auth.me && auth.me.user && auth.me.user.isCreator) adminTiles.push({ to: '/creator', icon: 'creator', name: 'Creator console', hint: 'All HOAs, set up a new one' });
   const markRead = async () => { await api.post(`/api${base}/notifications/read`, {}); reload(); };
   const fixLink = (l) => (l && l.startsWith('/') ? base + l : l);
 

@@ -20,6 +20,7 @@ const DEFAULTS = {
   'records.upload': STAFF,
   'records.archive': ['board'],
   'records.export': ['board:admin'],
+  'records.manage': ['board:admin'], // add year folders, organize a folder by year
   // Meetings & notices
   'meetings.view': ['owner', 'tenant', 'board', 'manager'],
   'meetings.manage': STAFF,
@@ -27,6 +28,7 @@ const DEFAULTS = {
   'threads.view': ['board', 'manager', 'attorney'],
   'threads.create': ['board'],
   'threads.decide': ['board'],
+  'threads.archive': ['board:admin'], // archive or restore a thread, remove or restore any message
   // Invoices
   'invoices.view': FIN,
   'invoices.upload': FIN, // send an invoice or payment request to the board
@@ -48,6 +50,11 @@ const DEFAULTS = {
   // Parking
   'parking.request': ['owner', 'tenant'],
   'parking.manage': STAFF,
+  // Architectural requests (applications to change the outside of a home)
+  'arc.submit': ['owner'],
+  'arc.view_all': STAFF,
+  'arc.review': STAFF, // comment, ask for more information, recommend
+  'arc.decide': ['board'], // approve or deny
   // Projects & quotes
   'projects.view': ['owner', 'tenant', 'board', 'manager'],
   'projects.quotes': STAFF,

@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, Page, Badge, Loading, ErrorBox, Field, Empty, FileLink, useLoad, useAction, useHoa, useBase, useToast } from '../ui';
+import { api, Page, Badge, Loading, ErrorBox, Field, Empty, FileLink, useLoad, useAction, useHoa, useBase, useToast, confirmAsk } from '../ui';
 import { fmtDateTime } from '../api';
 
 const LEVEL = { board: 'info', board_manager: 'mute', board_attorney: 'warn', all: 'mute' };
 
 export function ThreadsList() {
   const h = useHoa(); const base = useBase();
-  const { data, error } = useLoad(() => api.get(`/api${base}/threads`), [base]);
+  const [showArchived, setShowArchived] = useState(false);
+  const { data, error } = useLoad(() => api.get(`/api${base}/threads${showArchived ? '?archived=1' : ''}`), [base, showArchived]);
   const note = h.me.role === 'board' ? 'Each topic has its own audience. Owners never see these threads.' : h.me.role === 'manager' ? 'You see only topics the board shares with management.' : 'You see only topics the board shares with you.';
   return (
     <Page title={h.me.role === 'attorney' ? 'Shared threads' : 'Topic threads'}>
@@ -15,9 +16,10 @@ export function ThreadsList() {
       <ErrorBox error={error} />
       {!data ? <Loading /> : (
         <>
-          {data.canCreate && <Link to={`${base}/threads/new`} className="btn block mb">New topic thread</Link>}
+          {data.canCreate && !showArchived && <Link to={`${base}/threads/new`} className="btn block mb">New topic thread</Link>}
+          {showArchived && <div className="sub mb">Archived threads. Open one to restore it.</div>}
           <div className="stack">
-            {data.threads.length === 0 ? <Empty>No topics yet.</Empty> : data.threads.map((t) => (
+            {data.threads.length === 0 ? <Empty>{showArchived ? 'No archived threads.' : 'No topics yet.'}</Empty> : data.threads.map((t) => (
               <Link key={t.id} to={`${base}/threads/${t.id}`} className="row row-top">
                 <div className="grow">
                   <div className="strong">{t.topic}</div>
@@ -27,6 +29,7 @@ export function ThreadsList() {
               </Link>
             ))}
           </div>
+          {data.canArchive && <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /><span>Show archived threads</span></label>}
         </>
       )}
     </Page>
@@ -63,11 +66,13 @@ export function ThreadDetail() {
   const [deciding, setDeciding] = useState(false);
   const fileRef = useRef();
   const endRef = useRef();
+  const nav2 = useNavigate();
   const a = useAction();
   useEffect(() => { if (data && endRef.current) endRef.current.scrollIntoView({ block: 'end' }); }, [data]);
   if (error) return <Page title="Thread" back><ErrorBox error={error} /></Page>;
   if (!data) return <Page title="Thread" back><Loading /></Page>;
   const t = data.thread;
+  const post = (path, msg, done) => a.run(async () => { await api.post(`/api${base}/threads/${t.id}/${path}`, {}); if (msg) toast(msg); if (done) done(); else reload(); });
   const send = (e) => {
     e.preventDefault();
     const fd = new FormData(); fd.append('body', body); if (file) fd.append('file', file);
@@ -75,7 +80,8 @@ export function ThreadDetail() {
   };
   return (
     <Page title={t.topic} back={`${base}/threads`}>
-      <div className="wrap"><Badge level={LEVEL[t.access]}>{t.accessLabel}</Badge>
+      {t.archived && <div className="card" style={{ borderColor: '#FDE68A', background: '#FFFBEB' }}>This thread is archived. It is hidden from the list but kept.{data.canArchive && <> <button className="linkbtn" onClick={() => post('restore', 'Thread restored.')}>Restore</button></>}</div>}
+      <div className="wrap mt"><Badge level={LEVEL[t.access]}>{t.accessLabel}</Badge>
         {data.canChangeAccess && (
           <select className="in" style={{ width: 'auto', minHeight: 36, padding: '4px 8px', fontSize: 13 }} aria-label="Who can see this thread" value={t.access}
             onChange={(e) => a.run(async () => { await api.post(`/api${base}/threads/${t.id}/access`, { access: e.target.value }); toast('Access changed.'); reload(); })}>
@@ -89,19 +95,25 @@ export function ThreadDetail() {
         {data.messages.map((m) => (
           <div key={m.id} className={`card msg ${m.mine ? 'mine' : ''}`}>
             <div className="between"><span className="small strong" style={{ color: 'var(--accent)' }}>{m.by}{m.title ? ` · ${m.title}` : m.role ? ` · ${m.role}` : ''}</span><span className="sub small">{fmtDateTime(m.at, tz)}</span></div>
-            <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.45, marginTop: 4 }}>{m.body}</div>
+            {m.removed && !m.body ? <div className="sub" style={{ marginTop: 4, fontStyle: 'italic' }}>This message was removed.</div> : <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.45, marginTop: 4, opacity: m.removed ? 0.55 : 1 }}>{m.body}</div>}
+            {m.removed && m.body && <div className="sub small">Removed. Only admins see this.</div>}
+            <div className="wrap" style={{ marginTop: 4 }}>
+              {m.canRemove && <button className="linkbtn small" onClick={() => confirmAsk('Remove this message? It is hidden from the thread but kept, and an admin can restore it.') && post(`messages/${m.id}/remove`, 'Message removed.')}>Remove</button>}
+              {m.canRestore && <button className="linkbtn small" onClick={() => post(`messages/${m.id}/restore`, 'Message restored.')}>Restore</button>}
+              {data.isCreator && <button className="linkbtn small" style={{ color: '#B42318' }} onClick={() => confirmAsk('Delete this message permanently? It cannot be undone.') && post(`messages/${m.id}/delete`, 'Deleted permanently.')}>Delete forever</button>}
+            </div>
             {m.fileId && <div className="mt" style={{ marginTop: 6 }}><FileLink id={m.fileId} name={`Attachment: ${m.fileName || 'file'}`} /></div>}
           </div>
         ))}
         <div ref={endRef} />
       </div>
-      <form className="card mt" onSubmit={send}>
+      {!t.archived && <form className="card mt" onSubmit={send}>
         <textarea className="in" aria-label="Message" placeholder="Write a message" value={body} onChange={(e) => setBody(e.target.value)} style={{ minHeight: 70 }} />
         <div className="wrap mt">
           <input ref={fileRef} type="file" aria-label="Attach a file" onChange={(e) => setFile(e.target.files[0])} style={{ flex: 1, minWidth: 0, fontSize: 13 }} />
           <button className="btn" disabled={a.busy || (!body.trim() && !file)}>Send</button>
         </div>
-      </form>
+      </form>}
       <ErrorBox error={a.error} />
       {data.canDecide && (deciding ? (
         <div className="card mt">
@@ -114,6 +126,8 @@ export function ThreadDetail() {
           </div>
         </div>
       ) : <button className="btn secondary block mt" onClick={() => { setDecision(t.decision || ''); setDeciding(true); }}>{t.decision ? 'Update decision' : 'Record a decision'}</button>)}
+      {data.canArchive && !t.archived && <button className="btn secondary block mt" onClick={() => confirmAsk('Archive this thread? It is hidden from everyone but kept, and an admin can restore it.') && post('archive', 'Thread archived.', () => nav2(`${base}/threads`))}>Archive thread</button>}
+      {data.isCreator && <button className="btn secondary block mt" style={{ color: '#B42318' }} onClick={() => confirmAsk(`Delete "${t.topic}" and every message in it permanently? This cannot be undone.`) && post('delete', 'Thread deleted permanently.', () => nav2(`${base}/threads`))}>Delete thread permanently (creator)</button>}
     </Page>
   );
 }
