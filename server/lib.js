@@ -100,13 +100,13 @@ const upload = multer({
 const yearIn = (date, tz) => Number(new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'America/New_York', year: 'numeric' }).format(date || new Date()));
 
 // Files filed in a folder also carry a year, so folders can be organized by year.
-async function saveFile(req, file, { folderId = null, module = null, visibility = 'staff', year = null } = {}) {
+async function saveFile(req, file, { folderId = null, module = null, visibility = 'staff', year = null, subfolderId = null } = {}) {
   if (!file) return null;
   const key = path.relative(config.uploadDir, file.path);
   const yr = Number(year) || yearIn(new Date(), req.a.timezone);
   const r = await db.q(
-    'INSERT INTO files (association_id, folder_id, module, name, mime, size_bytes, storage_key, visibility, uploaded_by, year) VALUES (?,?,?,?,?,?,?,?,?,?)',
-    [req.a.id, folderId, module, file.originalname.slice(0, 255), file.mimetype, file.size, key, visibility, req.user.id, yr]);
+    'INSERT INTO files (association_id, folder_id, module, name, mime, size_bytes, storage_key, visibility, uploaded_by, year, subfolder_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+    [req.a.id, folderId, module, file.originalname.slice(0, 255), file.mimetype, file.size, key, visibility, req.user.id, yr, subfolderId]);
   await audit(req, 'file.upload', 'file', r.insertId, { name: file.originalname, module, folderId, year: yr });
   return r.insertId;
 }
