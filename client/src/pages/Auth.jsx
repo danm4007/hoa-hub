@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, Field, ErrorBox, Loading, useAction, useAuth } from '../ui';
+import AddToHome from './AddToHome';
 
 function Brand({ sub }) {
   return (
@@ -41,6 +42,7 @@ export function Login() {
         </p>
       </form>
       <p className="sub mt" style={{ textAlign: 'center' }}>New here? Use the invitation link your board sent you.</p>
+      <AddToHome />
     </div>
   );
 }
