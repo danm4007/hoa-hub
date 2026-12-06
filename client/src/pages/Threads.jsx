@@ -29,10 +29,25 @@ export function ThreadsList() {
               </Link>
             ))}
           </div>
+          {data.isCreator && !showArchived && <CleanupBox base={base} />}
           {data.canArchive && <label className="check"><input type="checkbox" checked={showArchived} onChange={(e) => setShowArchived(e.target.checked)} /><span>Show archived threads</span></label>}
         </>
       )}
     </Page>
+  );
+}
+
+function CleanupBox({ base }) {
+  const { data } = useLoad(() => api.get(`/api${base}/threads/cleanup/preview`), [base]);
+  const a = useAction(); const toast = useToast();
+  if (!data || (!data.old.length && !data.toAdd.length)) return null;
+  return (
+    <div className="card mt">
+      <div className="strong">Clean up threads (creator)</div>
+      <p className="sub">Archives {data.old.length} old thread(s) that are not in the clean set (nothing is deleted; you can restore them) and files {data.toAdd.length} clean board-topic thread(s), each with Summary, Key facts, Timeline and Documents. Board and management get a to-do notification.</p>
+      <ErrorBox error={a.error} />
+      <button className="btn block" disabled={a.busy} onClick={() => confirmAsk('Archive the old threads and file the clean set?') && a.run(async () => { const r = await api.post(`/api${base}/threads/cleanup/run`, {}); toast(`Archived ${r.archived}, added ${r.added}`); setTimeout(() => location.reload(), 800); })}>Run cleanup</button>
+    </div>
   );
 }
 

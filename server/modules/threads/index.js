@@ -3,6 +3,7 @@
 const db = require('../../db');
 const L = require('../../lib');
 const { fail, wrap, str } = L;
+const CLEAN = require('./clean-set');
 
 const ACCESS = {
   board: { label: 'Board only', roles: ['board'] },
@@ -48,7 +49,7 @@ module.exports = {
       res.json({
         threads: rows.filter((t) => canSee(req, t)).map((t) => ({ id: t.id, topic: t.topic, access: t.access, accessLabel: ACCESS[t.access].label, messages: t.n, last: t.last, decided: !!t.decision, lastActivity: L.iso(t.last_activity_at) })),
         accessOptions: Object.entries(ACCESS).map(([k, v]) => ({ key: k, label: v.label })),
-        canCreate: req.can('threads.create'), canArchive: req.can('threads.archive'), archived: showArchived,
+        isCreator: req.creator, canCreate: req.can('threads.create'), canArchive: req.can('threads.archive'), archived: showArchived,
       });
     }));
 
@@ -63,6 +64,41 @@ module.exports = {
       const others = ACCESS[access].roles.filter((x) => x !== 'board');
       if (others.length) await L.notifyRoles(req.a.id, others, `New topic shared with you: ${topic}`, `/threads/${rr.insertId}`, null, req.user.id);
       res.json({ ok: true, id: rr.insertId });
+    }));
+
+    // Creator-only cleanup: archive every old thread that is not part of the clean set, then file the clean set.
+    // Each clean thread gets the same four posts, and a to-do notification goes to the people who can see it.
+    r.get('/cleanup/preview', wrap(async (req, res) => {
+      req.needCreator();
+      const rows = await db.q('SELECT id, topic, access FROM threads WHERE association_id=? AND archived=0', [req.a.id]);
+      const have = new Set(rows.map((t) => t.topic));
+      res.json({ old: rows.filter((t) => !CLEAN.some((c) => c.topic === t.topic)).map((t) => t.topic), toAdd: CLEAN.filter((c) => !have.has(c.topic)).map((c) => c.topic) });
+    }));
+    r.post('/cleanup/run', wrap(async (req, res) => {
+      req.needCreator();
+      const rows = await db.q('SELECT id, topic FROM threads WHERE association_id=? AND archived=0', [req.a.id]);
+      const keep = new Set(CLEAN.map((c) => c.topic));
+      let archived = 0, added = 0;
+      for (const t of rows) if (!keep.has(t.topic)) { await db.q('UPDATE threads SET archived=1, archived_at=UTC_TIMESTAMP(), archived_by=? WHERE id=?', [req.user.id, t.id]); archived++; }
+      const have = new Set(rows.map((t) => t.topic));
+      const list = (a) => a.map((x) => `- ${x}`).join('\n');
+      for (const c of CLEAN) {
+        if (have.has(c.topic)) continue;
+        const rr = await db.q('INSERT INTO threads (association_id, topic, access, created_by, last_activity_at, decision, decided_at, decided_by) VALUES (?,?,?,?,?,?,?,?)',
+          [req.a.id, c.topic, c.access, req.user.id, `${c.last} 12:00:00`, c.decision || null, c.decision ? `${c.last} 12:00:00` : null, c.decision ? req.user.id : null]);
+        const posts = [
+          `1. SUMMARY\nWhat this is: ${c.what}\nStatus: ${c.status}\nNEXT STEP (to do): ${c.next}\nWho: ${c.who}`,
+          `2. KEY FACTS\n${list(c.facts)}`,
+          `3. TIMELINE\n${c.timeline.map(([d, t]) => `- ${d}: ${t}`).join('\n')}`,
+          `4. DOCUMENTS (find the originals in Records or the email)\n${list(c.docs)}`,
+        ];
+        for (const b of posts) await db.q('INSERT INTO thread_messages (thread_id, user_id, body) VALUES (?,?,?)', [rr.insertId, req.user.id, b]);
+        const roles = ACCESS[c.access].roles.filter((x) => x !== 'attorney');
+        await L.notifyRoles(req.a.id, roles, `To do - ${c.topic}`, `/threads/${rr.insertId}`, c.next.slice(0, 200), req.user.id);
+        added++;
+      }
+      await L.audit(req, 'thread.cleanup', 'thread', 0, { archived, added });
+      res.json({ ok: true, archived, added });
     }));
 
     r.get('/:id(\\d+)', wrap(async (req, res) => {
