@@ -16,10 +16,12 @@ const DEFAULT_SETTINGS = () => ({
   meetings: { boardNoticeHours: 48, ownerNoticeDays: 14 },
   dues: { paymentUrl: '', paymentLabel: 'Pay HOA dues', reportEveryDays: 31 },
   insurance: { ownersRequired: false, requirement: '' },
+  arc: { reviewDays: 15 },
+  creatorAccess: true, // the app's creator can sign in to help set up and fix this HOA; the board can turn this off
 });
 
 function publicUser(u) {
-  return u && { id: u.id, name: u.name, email: u.email, phone: u.phone, emailConsent: !!u.email_consent };
+  return u && { id: u.id, name: u.name, email: u.email, phone: u.phone, emailConsent: !!u.email_consent, isCreator: L.isCreator(u) };
 }
 
 async function membershipsFor(userId) {
@@ -64,12 +66,17 @@ function associationContext(modules) {
     const aid = Number(req.params.aid);
     const a = await db.one('SELECT * FROM associations WHERE id=?', [aid]);
     if (!a) fail(404, 'HOA not found.');
-    const ms = await db.q('SELECT * FROM memberships WHERE association_id=? AND user_id=? AND active=1', [aid, req.user.id]);
-    if (!ms.length) fail(403, 'You do not have access to this HOA.');
     const saved = L.parseJson(a.settings, {});
     const def = DEFAULT_SETTINGS();
-    a.settings = { ...def, ...saved, dues: { ...def.dues, ...(saved.dues || {}) }, insurance: { ...def.insurance, ...(saved.insurance || {}) } };
+    a.settings = { ...def, ...saved, dues: { ...def.dues, ...(saved.dues || {}) }, insurance: { ...def.insurance, ...(saved.insurance || {}) }, arc: { ...def.arc, ...(saved.arc || {}) } };
     a.enabled = L.parseJson(a.enabled_modules, modules.map((m) => m.key));
+    // The app's creator can work in any HOA that has not switched creator support access off.
+    const creator = L.isCreator(req.user) && a.settings.creatorAccess !== false;
+    let ms = await db.q('SELECT * FROM memberships WHERE association_id=? AND user_id=? AND active=1', [aid, req.user.id]);
+    if (!ms.length) {
+      if (!creator) fail(403, 'You do not have access to this HOA.');
+      ms = [{ id: 0, role: 'board', title: 'Creator', unit_id: null, is_admin: 1 }];
+    }
     ms.sort((x, y) => ROLE_RANK[y.role] - ROLE_RANK[x.role]);
     const primary = ms[0];
     const perms = {};
@@ -77,15 +84,29 @@ function associationContext(modules) {
     const unitM = ms.find((m) => m.unit_id);
     const unit = unitM ? await db.one('SELECT id, label FROM units WHERE id=?', [unitM.unit_id]) : null;
     req.a = a;
-    req.m = { id: primary.id, role: primary.role, roles: ms.map((m) => m.role), title: primary.title, isAdmin: ms.some((m) => m.is_admin), unit, perms };
+    req.creator = creator;
+    req.m = { id: primary.id, role: primary.role, roles: ms.map((m) => m.role), title: primary.title, isAdmin: ms.some((m) => m.is_admin), isCreator: creator, unit, perms };
     req.can = (p) => !!perms[p];
     req.need = (p) => { if (!perms[p]) fail(403, 'You do not have permission to do that.'); };
+    req.needCreator = () => { if (!req.creator) fail(403, 'Only the app creator can delete permanently.'); };
     next();
   });
 }
 
 function moduleGate(key) {
   return (req, res, next) => (req.a.enabled.includes(key) ? next() : res.status(404).json({ error: 'This feature is turned off for your HOA.' }));
+}
+
+// Creates an invitation and emails it. Returns the link (shown to the inviter when email is not set up).
+async function issueInvite({ assocId, assocName, inviterId, inviterName, email, name, role, title, company, unitId, isAdmin }) {
+  const t = L.token();
+  await db.q(`INSERT INTO invites (association_id, email, name, role, title, company, unit_id, is_admin, token, expires_at, created_by)
+    VALUES (?,?,?,?,?,?,?,?,?, UTC_TIMESTAMP() + INTERVAL 14 DAY, ?)`,
+    [assocId, email, name || null, role, title || null, company || null, unitId || null, isAdmin ? 1 : 0, t, inviterId]);
+  const link = `${config.baseUrl}/invite/${t}`;
+  const mail = await L.sendEmail(assocId, email, `You're invited to ${assocName} on ${config.appName}`,
+    `Hello${name ? ' ' + name : ''},\n\n${inviterName} invited you to join ${assocName} on ${config.appName} as ${ROLE_LABELS[role]}.\n\nAccept within 14 days:\n${link}\n`);
+  return { link, emailStatus: mail.status };
 }
 
 function buildAuthRouter(modules) {
@@ -106,7 +127,7 @@ function buildAuthRouter(modules) {
     const password = String(req.body.password || '');
     if (password.length < 10) fail(400, 'Use a password of at least 10 characters.');
     const aid = await createAssociation({ name: hoaName, timezone: req.body.timezone, unitLabels: unitLabelsFrom(req.body.units) }, modules);
-    const u = await db.q('INSERT INTO users (email, password_hash, name, email_consent) VALUES (?,?,?,1)', [email, await bcrypt.hash(password, 11), name]);
+    const u = await db.q('INSERT INTO users (email, password_hash, name, email_consent, is_creator) VALUES (?,?,?,1,1)', [email, await bcrypt.hash(password, 11), name]);
     await db.q('INSERT INTO memberships (association_id, user_id, role, title, is_admin) VALUES (?,?,?,?,1)', [aid, u.insertId, 'board', str(req.body.title, 80) || 'President']);
     req.session.userId = u.insertId;
     await db.q('INSERT INTO audit_log (association_id, user_id, action) VALUES (?,?,?)', [aid, u.insertId, 'setup']);
@@ -134,6 +155,12 @@ function buildAuthRouter(modules) {
     for (const m of ms) {
       const cur = byAssoc[m.association_id];
       if (!cur || ROLE_RANK[m.role] > ROLE_RANK[cur.role]) byAssoc[m.association_id] = { id: m.association_id, name: m.association_name, role: m.role, roleLabel: ROLE_LABELS[m.role], title: m.title, unit: m.unit_label };
+    }
+    if (L.isCreator(req.user)) {
+      for (const x of await db.q('SELECT id, name, settings FROM associations ORDER BY name')) {
+        if (byAssoc[x.id] || L.parseJson(x.settings, {}).creatorAccess === false) continue;
+        byAssoc[x.id] = { id: x.id, name: x.name, role: 'board', roleLabel: 'Creator', title: 'Creator', unit: null };
+      }
     }
     res.json({ user: publicUser(req.user), associations: Object.values(byAssoc) });
   }));
@@ -216,7 +243,7 @@ function buildCoreRouter(modules) {
     res.json({
       association: { id: a.id, name: a.name, timezone: a.timezone, invoiceRule: s.invoiceRule, parking: { guestMaxDays: s.parking.guestMaxDays, residentMonths: s.parking.residentMonths }, meetings: s.meetings,
         duesPayment: s.dues.paymentUrl && req.m.roles.includes('owner') ? { url: s.dues.paymentUrl, label: s.dues.paymentLabel || 'Pay HOA dues' } : null },
-      me: { userId: req.user.id, name: req.user.name, role: req.m.role, roleLabel: ROLE_LABELS[req.m.role], title: req.m.title, isAdmin: req.m.isAdmin, unit: req.m.unit, perms: req.m.perms },
+      me: { userId: req.user.id, name: req.user.name, role: req.m.role, roleLabel: req.m.title === 'Creator' && !req.m.id ? 'Creator' : ROLE_LABELS[req.m.role], title: req.m.title, isAdmin: req.m.isAdmin, isCreator: req.creator, unit: req.m.unit, perms: req.m.perms },
       modules: mods,
     });
   }));
@@ -276,16 +303,10 @@ function buildCoreRouter(modules) {
       unitId = u.id;
     }
     if ((role === 'owner' || role === 'tenant') && !unitId) fail(400, 'Pick the unit for an owner or tenant.');
-    const t = L.token();
-    const isAdmin = role === 'board' && req.body.isAdmin ? 1 : 0;
-    await db.q(`INSERT INTO invites (association_id, email, name, role, title, company, unit_id, is_admin, token, expires_at, created_by)
-      VALUES (?,?,?,?,?,?,?,?,?, UTC_TIMESTAMP() + INTERVAL 14 DAY, ?)`,
-      [req.a.id, email, str(req.body.name, 120) || null, role, str(req.body.title, 80) || null, str(req.body.company, 120) || null, unitId, isAdmin, t, req.user.id]);
-    const link = `${config.baseUrl}/invite/${t}`;
-    const mail = await L.sendEmail(req.a.id, email, `You're invited to ${req.a.name} on ${config.appName}`,
-      `Hello${req.body.name ? ' ' + req.body.name : ''},\n\n${req.user.name} invited you to join ${req.a.name} on ${config.appName} as ${ROLE_LABELS[role]}.\n\nAccept within 14 days:\n${link}\n`);
+    const out = await issueInvite({ assocId: req.a.id, assocName: req.a.name, inviterId: req.user.id, inviterName: req.user.name, email, name: str(req.body.name, 120), role,
+      title: str(req.body.title, 80), company: str(req.body.company, 120), unitId, isAdmin: role === 'board' && req.body.isAdmin });
     await L.audit(req, 'member.invite', 'invite', null, { email, role });
-    res.json({ ok: true, link, emailStatus: mail.status });
+    res.json({ ok: true, link: out.link, emailStatus: out.emailStatus });
   }));
 
   r.post('/members/:id(\\d+)', wrap(async (req, res) => {
@@ -360,9 +381,9 @@ function buildCoreRouter(modules) {
 
   r.get('/audit', wrap(async (req, res) => {
     req.need('audit.view');
-    const rows = await db.q(`SELECT l.id, l.action, l.entity, l.entity_id, l.details, l.created_at, u.name AS user_name
+    const rows = await db.q(`SELECT l.id, l.action, l.entity, l.entity_id, l.details, l.created_at, l.by_creator, u.name AS user_name
       FROM audit_log l LEFT JOIN users u ON u.id=l.user_id WHERE l.association_id=? ORDER BY l.id DESC LIMIT 300`, [req.a.id]);
-    res.json({ entries: rows.map((x) => ({ ...x, created_at: L.iso(x.created_at), details: L.parseJson(x.details, null) })) });
+    res.json({ entries: rows.map((x) => ({ ...x, created_at: L.iso(x.created_at), details: L.parseJson(x.details, null), byCreator: !!x.by_creator })) });
   }));
 
   // Settings
@@ -371,6 +392,7 @@ function buildCoreRouter(modules) {
     const s = req.a.settings;
     res.json({
       name: req.a.name, timezone: req.a.timezone, invoiceRule: s.invoiceRule, parking: s.parking, projects: s.projects, meetings: s.meetings, dues: s.dues, insurance: s.insurance,
+      creatorAccess: s.creatorAccess !== false, isCreator: req.creator, arc: s.arc,
       lookupUrl: `${config.baseUrl}/lookup/${s.parking.lookupToken}`,
       modules: modules.map((m) => ({ key: m.key, name: m.name, enabled: req.a.enabled.includes(m.key) })),
       email: { configured: !!config.smtp.host, from: config.smtp.from.replace(/^.*<|>$/g, '') || null },
@@ -406,6 +428,11 @@ function buildCoreRouter(modules) {
       s.dues = { ...s.dues, paymentUrl: url, paymentLabel: str(b.dues.paymentLabel, 60) || 'Pay HOA dues' };
     }
     if (b.insurance) s.insurance = { ...s.insurance, ownersRequired: !!b.insurance.ownersRequired, requirement: str(b.insurance.requirement, 1000) };
+    if (b.arc) s.arc = { ...s.arc, reviewDays: Math.max(1, Math.min(60, Math.round(Number(b.arc.reviewDays) || 15))) };
+    if (b.creatorAccess !== undefined && !!b.creatorAccess !== (s.creatorAccess !== false)) {
+      s.creatorAccess = !!b.creatorAccess;
+      await L.audit(req, s.creatorAccess ? 'creator.access.on' : 'creator.access.off', 'association', req.a.id);
+    }
     let enabled = req.a.enabled;
     if (Array.isArray(b.modules)) enabled = modules.map((m) => m.key).filter((k) => b.modules.includes(k));
     const name = b.name ? str(b.name, 160) : req.a.name;
@@ -419,4 +446,32 @@ function buildCoreRouter(modules) {
   return r;
 }
 
-module.exports = { buildAuthRouter, buildCoreRouter, associationContext, moduleGate, requireUser, createAssociation, unitLabelsFrom, DEFAULT_SETTINGS };
+// The creator's console: every HOA on this installation, and setting up a new one for a buyer.
+function buildCreatorRouter(modules) {
+  const r = express.Router();
+  r.use((req, res, next) => (L.isCreator(req.user) ? next() : res.status(403).json({ error: 'Only the app creator can open this.' })));
+
+  r.get('/associations', wrap(async (req, res) => {
+    const rows = await db.q(`SELECT a.id, a.name, a.slug, a.created_at, a.settings,
+        (SELECT COUNT(*) FROM units u WHERE u.association_id=a.id) AS homes,
+        (SELECT COUNT(*) FROM memberships m WHERE m.association_id=a.id AND m.active=1) AS people,
+        (SELECT COUNT(*) FROM memberships m WHERE m.association_id=a.id AND m.user_id=? AND m.active=1) AS mine
+      FROM associations a ORDER BY a.name`, [req.user.id]);
+    res.json({ associations: rows.map((a) => ({ id: a.id, name: a.name, createdAt: L.iso(a.created_at), homes: a.homes, people: a.people, member: !!a.mine, creatorAccess: L.parseJson(a.settings, {}).creatorAccess !== false })) });
+  }));
+
+  // Set up a new HOA for a buyer: creates the HOA with its folders and homes, and invites their first board admin.
+  r.post('/associations', wrap(async (req, res) => {
+    const name = str(req.body.hoaName, 160, { required: true, label: 'HOA name' });
+    const email = str(req.body.adminEmail, 190, { required: true, label: "The first board admin's email" }).toLowerCase();
+    const aid = await createAssociation({ name, timezone: req.body.timezone, unitLabels: unitLabelsFrom(req.body.units) }, modules);
+    req.auditAssociationId = aid;
+    const out = await issueInvite({ assocId: aid, assocName: name, inviterId: req.user.id, inviterName: req.user.name, email, name: str(req.body.adminName, 120),
+      role: 'board', title: str(req.body.adminTitle, 80) || 'President', isAdmin: true });
+    await L.audit(req, 'creator.hoa.create', 'association', aid, { name, adminEmail: email });
+    res.json({ ok: true, associationId: aid, link: out.link, emailStatus: out.emailStatus });
+  }));
+  return r;
+}
+
+module.exports = { buildCreatorRouter, issueInvite, buildAuthRouter, buildCoreRouter, associationContext, moduleGate, requireUser, createAssociation, unitLabelsFrom, DEFAULT_SETTINGS };
