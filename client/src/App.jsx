@@ -10,6 +10,8 @@ import { InsuranceHome, InsuranceHomeDetail, PolicyForm, VendorForm } from './pa
 import { ProjectsList, ProjectNew, ProjectDetail } from './pages/Projects';
 import { ThreadsList, ThreadNew, ThreadDetail } from './pages/Threads';
 import Parking from './pages/Parking';
+import { ArcList, ArcNew, ArcDetail } from './pages/Arc';
+import Creator from './pages/Creator';
 import { RecordsHome, RecordsFolder } from './pages/Records';
 import { Members, Settings, Account, Activity } from './pages/Admin';
 
@@ -34,6 +36,7 @@ export default function App() {
         <Route path="/invite/:token" element={<AcceptInvite />} />
         <Route path="/reset/:token" element={<ResetPassword />} />
         <Route path="/lookup/:token" element={<PublicLookup />} />
+        <Route path="/creator" element={me ? <Creator /> : <Navigate to="/login" replace />} />
         <Route path="/a/:aid/*" element={me ? <HoaShell /> : <Navigate to="/login" replace />} />
         <Route path="*" element={<Landing />} />
       </Routes>
@@ -68,6 +71,7 @@ function navFor(ctx) {
   const role = ctx.me.role;
   if (['owner', 'tenant'].includes(role)) {
     if (has('meetings')) items.push({ to: `${base}/meetings`, label: 'Meetings', icon: 'meetings' });
+    if (has('arc')) items.push({ to: `${base}/arc`, label: 'Exterior', icon: 'arc' });
     if (has('parking')) items.push({ to: `${base}/parking`, label: 'Parking', icon: 'parking' });
   } else if (role === 'bookkeeper') {
     if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
@@ -75,6 +79,7 @@ function navFor(ctx) {
   } else {
     if (has('threads')) items.push({ to: `${base}/threads`, label: 'Threads', icon: 'threads' });
     if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
+    if (has('arc') && ctx.me.perms['arc.view_all']) items.push({ to: `${base}/arc`, label: 'Exterior', icon: 'arc' });
   }
   if (has('records')) items.push({ to: `${base}/records`, label: ['owner', 'tenant'].includes(role) ? 'Documents' : 'Records', icon: 'records' });
   items.push({ to: `${base}/account`, label: 'Account', icon: 'user' });
@@ -133,6 +138,11 @@ function HoaShell() {
             <Route path="threads/:id" element={<ThreadDetail />} />
           </>}
           {has('parking') && <Route path="parking" element={<Parking />} />}
+          {has('arc') && <>
+            <Route path="arc" element={<ArcList />} />
+            <Route path="arc/new" element={<ArcNew />} />
+            <Route path="arc/:id" element={<ArcDetail />} />
+          </>}
           {has('records') && <>
             <Route path="records" element={<RecordsHome />} />
             <Route path="records/:fid" element={<RecordsFolder />} />
