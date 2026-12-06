@@ -44,9 +44,35 @@ async function ensureYear(folderId, year, userId) {
   await db.q('INSERT IGNORE INTO record_years (folder_id, year, created_by) VALUES (?,?,?)', [folderId, year, userId || null]);
 }
 
+// Find or make a folder path such as ['Dakota Landscaping'] inside a folder (and year). Returns the last folder's id.
+async function subfolderPath(aid, folderId, year, names, userId) {
+  let parent = null;
+  for (const n of names) {
+    const name = String(n || '').trim().slice(0, 120);
+    if (!name) continue;
+    const row = await db.one('SELECT id FROM record_subfolders WHERE folder_id=? AND (year <=> ?) AND (parent_id <=> ?) AND name=?', [folderId, year, parent, name]);
+    if (row) parent = row.id;
+    else parent = (await db.q('INSERT INTO record_subfolders (association_id, folder_id, year, parent_id, name, created_by) VALUES (?,?,?,?,?,?)', [aid, folderId, year, parent, name, userId || null])).insertId;
+  }
+  return parent;
+}
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = (m) => `${String(m).padStart(2, '0')} ${MONTHS[Number(m) - 1]}`;
+async function subfolderOf(req, id) {
+  const s = await db.one('SELECT * FROM record_subfolders WHERE id=? AND association_id=?', [id, req.a.id]);
+  if (!s) fail(404, 'Folder not found.');
+  return s;
+}
+async function crumbs(s) {
+  const out = [];
+  let cur = s;
+  for (let i = 0; cur && i < 20; i++) { out.unshift({ id: cur.id, name: cur.name }); cur = cur.parent_id ? await db.one('SELECT * FROM record_subfolders WHERE id=?', [cur.parent_id]) : null; }
+  return out;
+}
+
 module.exports = {
   key: 'records',
-  ensureYear,
+  ensureYear, subfolderPath, monthName,
   name: 'Records vault',
   nameFor: (req) => (['owner', 'tenant'].includes(req.m.role) ? 'Documents' : 'Records vault'),
   hint: 'All HOA documents',
@@ -61,7 +87,7 @@ module.exports = {
   },
 
   async exportData(aid) {
-    return { record_folders: await db.q('SELECT * FROM record_folders WHERE association_id=?', [aid]) };
+    return { record_folders: await db.q('SELECT * FROM record_folders WHERE association_id=?', [aid]), record_subfolders: await db.q('SELECT * FROM record_subfolders WHERE association_id=?', [aid]) };
   },
 
   routes(r) {
@@ -83,10 +109,10 @@ module.exports = {
       const q = String(req.query.q || '').trim().slice(0, 80);
       if (q.length < 2) return res.json({ results: [] });
       const like = '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
-      const rows = await db.q(`SELECT x.id, x.name, x.created_at, x.visibility AS file_vis, COALESCE(x.year, YEAR(x.created_at)) AS year, f.id AS folder_id, f.name AS folder_name, f.visibility, f.year_folders
+      const rows = await db.q(`SELECT x.id, x.name, x.created_at, x.visibility AS file_vis, COALESCE(x.year, YEAR(x.created_at)) AS year, x.subfolder_id, f.id AS folder_id, f.name AS folder_name, f.visibility, f.year_folders
         FROM files x JOIN record_folders f ON f.id=x.folder_id WHERE x.association_id=? AND x.archived=0 AND x.name LIKE ? ORDER BY x.created_at DESC LIMIT 100`, [req.a.id, like]);
       res.json({ results: rows.filter((x) => canSeeVisibility(req.m.role, x.visibility) && canSeeVisibility(req.m.role, x.file_vis))
-        .map((x) => ({ id: x.id, name: x.name, folderId: x.folder_id, folderName: x.folder_name, year: x.year_folders ? x.year : null, at: L.iso(x.created_at) })) });
+        .map((x) => ({ id: x.id, name: x.name, folderId: x.folder_id, folderName: x.folder_name, year: x.year_folders ? x.year : null, subfolderId: x.subfolder_id || null, at: L.iso(x.created_at) })) });
     }));
 
     r.post('/folders', wrap(async (req, res) => {
@@ -106,17 +132,81 @@ module.exports = {
       const showArchived = req.query.archived === '1' && req.can('records.archive');
       const byYear = !!f.year_folders;
       const year = byYear && req.query.year ? yearFrom(req, req.query.year) : null;
+      const subId = req.query.sub ? Number(req.query.sub) : null;
+      const sub = subId ? await subfolderOf(req, subId) : null;
+      if (sub && sub.folder_id !== f.id) fail(404, 'Folder not found.');
       const out = {
         folder: { id: f.id, name: f.name, description: f.description, visibilityLabel: VISIBILITY_LABELS[f.visibility], retention: f.retention },
-        yearFolders: byYear, year, years: byYear ? await yearsFor(f, req) : null, files: [],
+        yearFolders: byYear, year, years: byYear ? await yearsFor(f, req) : null, files: [], subfolders: [], crumbs: sub ? await crumbs(sub) : [],
+        subfolderId: sub ? sub.id : null,
         canUpload: req.can('records.upload'), canArchive: req.can('records.archive'), canManage: req.can('records.manage'), isCreator: req.creator,
       };
       if (byYear && !year) return res.json(out); // show the year folders first
+      const where = sub ? sub.year : (byYear ? year : null);
+      out.subfolders = (await db.q(`SELECT s.id, s.name, (SELECT COUNT(*) FROM files x WHERE x.subfolder_id=s.id AND x.archived=0) AS files,
+          (SELECT COUNT(*) FROM record_subfolders c WHERE c.parent_id=s.id) AS folders FROM record_subfolders s
+          WHERE s.folder_id=? AND (s.year <=> ?) AND (s.parent_id <=> ?) ORDER BY s.name`, [f.id, where, sub ? sub.id : null])).map((x) => ({ id: x.id, name: x.name, files: x.files, folders: x.folders }));
+      if (req.can('records.manage')) { // every folder in this scope with its path, for the Move picker
+        const all = await db.q('SELECT id, parent_id, name FROM record_subfolders WHERE folder_id=? AND (year <=> ?) ORDER BY name', [f.id, where]);
+        const byId = new Map(all.map((x) => [x.id, x]));
+        const path = (x) => { const n = []; for (let c = x, i = 0; c && i < 20; i++) { n.unshift(c.name); c = c.parent_id ? byId.get(c.parent_id) : null; } return n.join(' / '); };
+        out.allSubfolders = all.map((x) => ({ id: x.id, path: path(x) })).sort((a, b) => a.path.localeCompare(b.path));
+      }
       const files = await db.q(`SELECT x.id, x.name, x.mime, x.size_bytes, x.archived, x.created_at, x.module, COALESCE(x.year, YEAR(x.created_at)) AS year, u.name AS uploaded_by
-        FROM files x LEFT JOIN users u ON u.id=x.uploaded_by WHERE x.folder_id=? AND x.association_id=? ${showArchived ? '' : 'AND x.archived=0'} ${year ? 'AND COALESCE(x.year, YEAR(x.created_at))=?' : ''} ORDER BY x.created_at DESC`,
-        year ? [f.id, req.a.id, year] : [f.id, req.a.id]);
+        FROM files x LEFT JOIN users u ON u.id=x.uploaded_by WHERE x.folder_id=? AND x.association_id=? AND x.subfolder_id <=> ? ${showArchived ? '' : 'AND x.archived=0'} ${year ? 'AND COALESCE(x.year, YEAR(x.created_at))=?' : ''} ORDER BY x.created_at DESC`,
+        year ? [f.id, req.a.id, sub ? sub.id : null, year] : [f.id, req.a.id, sub ? sub.id : null]);
       out.files = files.map((x) => ({ ...x, created_at: L.iso(x.created_at), deletable: x.module === 'records' }));
       res.json(out);
+    }));
+
+    // Make a folder inside a folder (or inside a year, or inside another subfolder).
+    r.post('/folders/:id/subfolders', wrap(async (req, res) => {
+      req.need('records.manage');
+      const f = await db.one('SELECT * FROM record_folders WHERE id=? AND association_id=?', [req.params.id, req.a.id]);
+      if (!f) fail(404, 'Folder not found.');
+      const name = str(req.body.name, 120, { required: true, label: 'Folder name' });
+      let year = f.year_folders ? yearFrom(req, req.body.year) : null;
+      let parent = null;
+      if (req.body.parent) { const p = await subfolderOf(req, req.body.parent); if (p.folder_id !== f.id) fail(404, 'Folder not found.'); parent = p.id; year = p.year; }
+      if (await db.one('SELECT id FROM record_subfolders WHERE folder_id=? AND (year <=> ?) AND (parent_id <=> ?) AND name=?', [f.id, year, parent, name])) fail(400, 'A folder with that name is already here.');
+      const id = (await db.q('INSERT INTO record_subfolders (association_id, folder_id, year, parent_id, name, created_by) VALUES (?,?,?,?,?,?)', [req.a.id, f.id, year, parent, name, req.user.id])).insertId;
+      if (f.year_folders && year) await ensureYear(f.id, year, req.user.id);
+      await L.audit(req, 'records.subfolder.create', 'record_subfolder', id, { name, folder: f.name });
+      res.json({ ok: true, id });
+    }));
+    r.post('/subfolders/:sid/rename', wrap(async (req, res) => {
+      req.need('records.manage');
+      const s = await subfolderOf(req, req.params.sid);
+      const name = str(req.body.name, 120, { required: true, label: 'Folder name' });
+      if (await db.one('SELECT id FROM record_subfolders WHERE folder_id=? AND (year <=> ?) AND (parent_id <=> ?) AND name=? AND id<>?', [s.folder_id, s.year, s.parent_id, name, s.id])) fail(400, 'A folder with that name is already here.');
+      await db.q('UPDATE record_subfolders SET name=? WHERE id=?', [name, s.id]);
+      await L.audit(req, 'records.subfolder.rename', 'record_subfolder', s.id, { from: s.name, name });
+      res.json({ ok: true });
+    }));
+    // Only an empty folder can be removed. Files are never deleted this way.
+    r.post('/subfolders/:sid/delete', wrap(async (req, res) => {
+      req.need('records.manage');
+      const s = await subfolderOf(req, req.params.sid);
+      const n = await db.one('SELECT (SELECT COUNT(*) FROM files WHERE subfolder_id=?) AS files, (SELECT COUNT(*) FROM record_subfolders WHERE parent_id=?) AS kids', [s.id, s.id]);
+      if (n.files || n.kids) fail(400, 'This folder is not empty. Move its files and folders first.');
+      await db.q('DELETE FROM record_subfolders WHERE id=?', [s.id]);
+      await L.audit(req, 'records.subfolder.delete', 'record_subfolder', s.id, { name: s.name });
+      res.json({ ok: true });
+    }));
+    // Move a file into a folder (or back to the top of its folder or year).
+    r.post('/files/:id/move', wrap(async (req, res) => {
+      req.need('records.manage');
+      const x = await db.one('SELECT * FROM files WHERE id=? AND association_id=?', [req.params.id, req.a.id]);
+      if (!x || !x.folder_id) fail(404, 'File not found.');
+      let subId = null; let year = x.year;
+      if (req.body.subfolderId) {
+        const s = await subfolderOf(req, req.body.subfolderId);
+        if (s.folder_id !== x.folder_id) fail(400, 'That folder belongs to another section.');
+        subId = s.id; if (s.year) year = s.year;
+      }
+      await db.q('UPDATE files SET subfolder_id=?, year=? WHERE id=?', [subId, year, x.id]);
+      await L.audit(req, 'file.move', 'file', x.id, { name: x.name });
+      res.json({ ok: true });
     }));
 
     // Add a year folder, for example to upload records from earlier years.
@@ -146,8 +236,10 @@ module.exports = {
       const f = await db.one('SELECT * FROM record_folders WHERE id=? AND association_id=?', [req.params.id, req.a.id]);
       if (!f || !canSeeVisibility(req.m.role, f.visibility)) fail(404, 'Folder not found.');
       if (!req.file) fail(400, 'Choose a file to upload.');
-      const year = yearFrom(req, req.body.year);
-      const id = await L.saveFile(req, req.file, { folderId: f.id, module: 'records', visibility: f.visibility, year });
+      let year = yearFrom(req, req.body.year);
+      let subfolderId = null;
+      if (req.body.subfolder) { const s = await subfolderOf(req, req.body.subfolder); if (s.folder_id !== f.id) fail(404, 'Folder not found.'); subfolderId = s.id; if (s.year) year = s.year; }
+      const id = await L.saveFile(req, req.file, { folderId: f.id, module: 'records', visibility: f.visibility, year, subfolderId });
       if (f.year_folders) await ensureYear(f.id, year, req.user.id);
       res.json({ ok: true, id });
     }));
@@ -184,6 +276,7 @@ module.exports = {
       if (files.length && !req.body.force) fail(400, `This folder has ${files.length} file${files.length > 1 ? 's' : ''}. Delete them too?`);
       await L.audit(req, 'records.folder.delete', 'record_folder', f.id, { name: f.name, files: files.length });
       for (const x of files) { await db.q('DELETE FROM files WHERE id=?', [x.id]); await L.purgeFileBytes(x); }
+      await db.q('DELETE FROM record_subfolders WHERE folder_id=?', [f.id]);
       await db.q('DELETE FROM record_years WHERE folder_id=?', [f.id]);
       await db.q('DELETE FROM record_folders WHERE id=?', [f.id]);
       res.json({ ok: true });

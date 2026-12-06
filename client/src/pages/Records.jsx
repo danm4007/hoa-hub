@@ -32,7 +32,7 @@ export function RecordsHome() {
               {found.length === 0 ? <Empty>No files match "{q}".</Empty> : found.map((x) => (
                 <div key={x.id} className="row row-top"><Icon name="file" color="#0F766E" size={20} />
                   <div className="grow"><FileLink id={x.id} name={x.name} /><div className="sub small">{x.folderName}{x.year ? ` · ${x.year}` : ''} · {fmtDate(x.at, h.association.timezone)}</div></div>
-                  <Link className="linkbtn small" to={`${base}/records/${x.folderId}${x.year ? `?year=${x.year}` : ''}`}>Folder</Link></div>
+                  <Link className="linkbtn small" to={`${base}/records/${x.folderId}${x.year || x.subfolderId ? `?${[x.year && `year=${x.year}`, x.subfolderId && `sub=${x.subfolderId}`].filter(Boolean).join('&')}` : ''}`}>Folder</Link></div>
               ))}
             </div>
           )}
@@ -81,11 +81,14 @@ export function RecordsFolder() {
   const { fid } = useParams();
   const [sp, setSp] = useSearchParams();
   const year = sp.get('year') || '';
+  const sub = sp.get('sub') || '';
+  const [newSub, setNewSub] = useState(null);
+  const [moving, setMoving] = useState(null);
   const h = useHoa(); const base = useBase(); const tz = h.association.timezone; const toast = useToast();
   const [showArchived, setShowArchived] = useState(false);
   const [newYear, setNewYear] = useState('');
   const [addingYear, setAddingYear] = useState(false);
-  const { data, error, reload } = useLoad(() => api.get(`/api${base}/records/folders/${fid}?${year ? `year=${year}&` : ''}${showArchived ? 'archived=1' : ''}`), [base, fid, showArchived, year]);
+  const { data, error, reload } = useLoad(() => api.get(`/api${base}/records/folders/${fid}?${year ? `year=${year}&` : ''}${sub ? `sub=${sub}&` : ''}${showArchived ? 'archived=1' : ''}`), [base, fid, showArchived, year, sub]);
   const a = useAction();
   if (error) return <Page title="Folder" back><ErrorBox error={error} /></Page>;
   if (!data) return <Page title="Folder" back><Loading /></Page>;
@@ -93,16 +96,23 @@ export function RecordsFolder() {
   const upload = (e) => {
     const files = [...e.target.files]; if (!files.length) return;
     a.run(async () => {
-      for (const file of files) { const fd = new FormData(); fd.append('file', file); if (year) fd.append('year', year); await api.form(`/api${base}/records/folders/${fid}/upload`, fd); }
-      toast(`${files.length} file${files.length > 1 ? 's' : ''} uploaded${year ? ` to ${year}` : ''}.`); e.target.value = ''; reload();
+      for (const file of files) { const fd = new FormData(); fd.append('file', file); if (year) fd.append('year', year); if (sub) fd.append('subfolder', sub); await api.form(`/api${base}/records/folders/${fid}/upload`, fd); }
+      toast(`${files.length} file${files.length > 1 ? 's' : ''} uploaded.`); e.target.value = ''; reload();
     });
   };
   const archive = (f, archived) => (!archived || confirmAsk(`Archive "${f.name}"? It stays in the HOA's records and can be restored.`)) && a.run(async () => { await api.post(`/api${base}/records/files/${f.id}/archive`, { archived }); reload(); });
   const destroy = (f) => confirmAsk(`Delete "${f.name}" permanently? This removes the file for good and cannot be undone. It is logged as a creator action.`) && a.run(async () => { await api.post(`/api${base}/records/files/${f.id}/delete`, {}); toast('Deleted permanently.'); reload(); });
   const addYear = () => a.run(async () => { await api.post(`/api${base}/records/folders/${fid}/years`, { year: newYear }); setAddingYear(false); setNewYear(''); setSp({ year: newYear }); });
-  const backTo = year ? `${base}/records/${fid}` : `${base}/records`;
+  const q = (o) => { const p = new URLSearchParams(); if (o.year) p.set('year', o.year); if (o.sub) p.set('sub', o.sub); const t = p.toString(); return `${base}/records/${fid}${t ? `?${t}` : ''}`; };
+  const parentSub = data.crumbs && data.crumbs.length > 1 ? data.crumbs[data.crumbs.length - 2].id : '';
+  const backTo = sub ? q({ year, sub: parentSub }) : year ? `${base}/records/${fid}` : `${base}/records`;
+  const makeSub = () => a.run(async () => { await api.post(`/api${base}/records/folders/${fid}/subfolders`, { name: newSub, year: year || undefined, parent: sub || undefined }); setNewSub(null); reload(); });
+  const renameSub = (c) => { const name = window.prompt('New name for this folder', c.name); if (name && name.trim() && name !== c.name) a.run(async () => { await api.post(`/api${base}/records/subfolders/${c.id}/rename`, { name }); reload(); }); };
+  const removeSub = (c) => confirmAsk(`Remove the empty folder "${c.name}"?`) && a.run(async () => { await api.post(`/api${base}/records/subfolders/${c.id}/delete`, {}); reload(); });
+  const moveTo = (f, subfolderId) => a.run(async () => { await api.post(`/api${base}/records/files/${f.id}/move`, { subfolderId: subfolderId || null }); setMoving(null); toast('Moved.'); reload(); });
   return (
-    <Page title={year ? `${data.folder.name} · ${year}` : data.folder.name} back={backTo}>
+    <Page title={sub && data.crumbs.length ? data.crumbs[data.crumbs.length - 1].name : year ? `${data.folder.name} · ${year}` : data.folder.name} back={backTo}>
+      {(year || sub) && <div className="sub small"><Link to={`${base}/records/${fid}`}>{data.folder.name}</Link>{year ? <> / <Link to={q({ year })}>{year}</Link></> : null}{(data.crumbs || []).map((c) => <span key={c.id}> / <Link to={q({ year, sub: c.id })}>{c.name}</Link></span>)}</div>}
       <div className="sub">{data.folder.description}</div>
       {h.me.role !== 'owner' && h.me.role !== 'tenant' && <div className="wrap mt"><Badge level="mute">{data.folder.visibilityLabel}</Badge>{data.folder.retention && <span className="sub small">Keep {data.folder.retention.toLowerCase()}</span>}</div>}
       <ErrorBox error={a.error} />
@@ -125,8 +135,28 @@ export function RecordsFolder() {
         </>
       ) : (
         <>
+          {(data.subfolders || []).length > 0 && (
+            <div className="stack mt">
+              {data.subfolders.map((c) => (
+                <div key={c.id} className="row">
+                  <Link to={q({ year, sub: c.id })} className="grow" style={{ display: 'flex', gap: 10, alignItems: 'center', color: 'inherit', textDecoration: 'none' }}>
+                    <Icon name="records" color="#0F766E" />
+                    <span className="grow"><span className="strong">{c.name}</span><span className="sub small" style={{ display: 'block' }}>{c.folders ? `${c.folders} folder${c.folders === 1 ? '' : 's'}, ` : ''}{c.files} file{c.files === 1 ? '' : 's'}</span></span>
+                  </Link>
+                  {data.canManage && <button className="linkbtn small" onClick={() => renameSub(c)}>Rename</button>}
+                  {data.canManage && !c.files && !c.folders && <button className="linkbtn small" onClick={() => removeSub(c)}>Remove</button>}
+                </div>
+              ))}
+            </div>
+          )}
+          {data.canManage && (newSub !== null ? (
+            <form className="card mt" onSubmit={(e) => { e.preventDefault(); makeSub(); }}>
+              <Field label="Folder name" hint="For example a vendor, a project, or a home address."><input className="in" required autoFocus value={newSub} onChange={(e) => setNewSub(e.target.value)} /></Field>
+              <div className="wrap mt"><button className="btn" disabled={a.busy}>Create folder</button><button type="button" className="btn secondary" onClick={() => setNewSub(null)}>Cancel</button></div>
+            </form>
+          ) : <button className="btn secondary block mt" onClick={() => setNewSub('')}>New folder here</button>)}
           {data.canUpload && (
-            <label className="btn block mt" style={{ cursor: 'pointer' }}>{a.busy ? 'Uploading…' : year ? `Upload to ${year}` : 'Upload files'}<input type="file" multiple hidden onChange={upload} /></label>
+            <label className="btn block mt" style={{ cursor: 'pointer' }}>{a.busy ? 'Uploading…' : sub ? 'Upload to this folder' : year ? `Upload to ${year}` : 'Upload files'}<input type="file" multiple hidden onChange={upload} /></label>
           )}
           <div className="stack mt">
             {data.files.length === 0 ? <Empty>No files yet.</Empty> : data.files.map((f) => (
@@ -136,8 +166,16 @@ export function RecordsFolder() {
                   <FileLink id={f.id} name={f.name} />
                   <div className="sub small">{fmtDate(f.created_at, tz)} · {size(f.size_bytes)}{f.uploaded_by ? ` · ${f.uploaded_by}` : ''}{f.archived ? ' · archived' : ''}</div>
                 </div>
+                {data.canManage && <button className="linkbtn small" onClick={() => setMoving(moving === f.id ? null : f.id)}>Move</button>}
                 {data.canArchive && <button className="linkbtn small" onClick={() => archive(f, !f.archived)}>{f.archived ? 'Restore' : 'Archive'}</button>}
                 {data.isCreator && f.deletable && <button className="linkbtn small" style={{ color: '#B42318' }} onClick={() => destroy(f)}>Delete</button>}
+                {moving === f.id && (
+                  <select className="in" style={{ flexBasis: '100%' }} defaultValue="" onChange={(e) => e.target.value !== '' && moveTo(f, e.target.value === 'top' ? null : e.target.value)}>
+                    <option value="">Move to…</option>
+                    <option value="top">{year ? `${data.folder.name} / ${year} (top level)` : `${data.folder.name} (top level)`}</option>
+                    {(data.allSubfolders || []).map((c) => <option key={c.id} value={c.id}>{c.path}</option>)}
+                  </select>
+                )}
               </div>
             ))}
           </div>
