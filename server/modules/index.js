@@ -11,6 +11,7 @@ module.exports = [
   require('./insurance'),
   require('./projects'),
   require('./threads'),
+  require('./todos'),
   require('./parking'),
   require('./records'),
   require('./arc'), // after records: it files decisions in the vault

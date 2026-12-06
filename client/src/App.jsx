@@ -10,6 +10,7 @@ import { InsuranceHome, InsuranceHomeDetail, PolicyForm, VendorForm } from './pa
 import { ProjectsList, ProjectNew, ProjectDetail } from './pages/Projects';
 import { ThreadsList, ThreadNew, ThreadDetail } from './pages/Threads';
 import Parking from './pages/Parking';
+import Todos from './pages/Todos';
 import { ArcList, ArcNew, ArcDetail } from './pages/Arc';
 import Creator from './pages/Creator';
 import ImportFiles from './pages/ImportFiles';
@@ -79,6 +80,7 @@ function navFor(ctx) {
     if (has('dues')) items.push({ to: `${base}/dues`, label: 'Dues', icon: 'dues' });
   } else {
     if (has('threads')) items.push({ to: `${base}/threads`, label: 'Threads', icon: 'threads' });
+    if (has('todos') && ctx.me.perms['todos.view']) items.push({ to: `${base}/todos`, label: 'To-do', icon: 'records' });
     if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
     if (has('arc') && ctx.me.perms['arc.view_all']) items.push({ to: `${base}/arc`, label: 'Exterior', icon: 'arc' });
   }
@@ -138,6 +140,7 @@ function HoaShell() {
             <Route path="threads/new" element={<ThreadNew />} />
             <Route path="threads/:id" element={<ThreadDetail />} />
           </>}
+          {has('todos') && <Route path="todos" element={<Todos />} />}
           {has('parking') && <Route path="parking" element={<Parking />} />}
           {has('arc') && <>
             <Route path="arc" element={<ArcList />} />

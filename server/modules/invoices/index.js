@@ -15,6 +15,15 @@ const MONEY_ROLES = ['manager', 'board', 'bookkeeper'];
 const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const ymd = (v) => (v ? String(v).slice(0, 10) : '');
 
+// Some HOAs name who must approve (for example the President and the Treasurer). Stored in settings.invoiceApprovers.
+const requiredTitles = (req) => (Array.isArray(req.a.settings.invoiceApprovers) ? req.a.settings.invoiceApprovers : []).map((x) => String(x).trim()).filter(Boolean);
+const titleMatches = (title, want) => !!title && String(title).toLowerCase().includes(String(want).toLowerCase());
+// Is this signed-in director one of the people whose approval is required (or is there no named-approver rule)?
+function mayApprove(req) {
+  const need = requiredTitles(req);
+  return !need.length || need.some((t) => titleMatches(req.m.title, t));
+}
+
 function neededFor(cents, rule) {
   return cents >= rule.thresholdCents ? rule.over : rule.under;
 }
@@ -55,7 +64,7 @@ module.exports = {
 
   async alerts(req) {
     const out = [];
-    if (req.can('invoices.approve')) {
+    if (req.can('invoices.approve') && mayApprove(req)) {
       const rows = await db.q(`SELECT COUNT(*) AS n FROM invoices i WHERE i.association_id=? AND i.status='pending'
         AND NOT EXISTS (SELECT 1 FROM invoice_events e WHERE e.invoice_id=i.id AND e.user_id=? AND e.action IN ('approve','reject'))`, [req.a.id, req.user.id]);
       if (rows[0].n) out.push({ tag: 'Approve', level: 'warn', text: `${rows[0].n} invoice${rows[0].n > 1 ? 's need' : ' needs'} your approval`, link: '/invoices' });
@@ -86,8 +95,8 @@ module.exports = {
         status && status !== 'unposted' ? [req.user.id, req.a.id, status] : [req.user.id, req.a.id]);
       const rule = req.a.settings.invoiceRule;
       res.json({
-        invoices: rows.map((i) => view(i, { approvals: i.approvals, needsMe: req.can('invoices.approve') && i.status === 'pending' && !i.acted })),
-        rule: { threshold: L.money(rule.thresholdCents), under: rule.under, over: rule.over },
+        invoices: rows.map((i) => view(i, { approvals: i.approvals, needsMe: req.can('invoices.approve') && mayApprove(req) && i.status === 'pending' && !i.acted })),
+        rule: { threshold: L.money(rule.thresholdCents), under: rule.under, over: rule.over, approvers: requiredTitles(req) },
         canUpload: req.can('invoices.upload'), canExport: req.can('invoices.export'), canPost: req.can('invoices.post'),
         categories: CATEGORIES,
       });
@@ -125,7 +134,7 @@ module.exports = {
       if (!cents) fail(400, 'Enter the amount.');
       const kind = req.body.kind === 'payment' ? 'payment' : 'invoice';
       const category = kind === 'payment' ? (CATEGORIES.includes(req.body.category) ? req.body.category : 'Other') : null;
-      const needed = neededFor(cents, req.a.settings.invoiceRule);
+      const needed = Math.max(neededFor(cents, req.a.settings.invoiceRule), requiredTitles(req).length);
       let fileId = null;
       if (req.file) {
         const folder = await records.folderBySlug(req.a.id, 'invoices');
@@ -153,7 +162,8 @@ module.exports = {
       res.json({
         invoice: view(inv, { approvals }),
         events: events.map((e) => ({ action: e.action, note: e.note, by: e.name ? `${e.name}${e.title ? ' (' + e.title + ')' : ''}` : 'Someone', at: L.iso(e.created_at) })),
-        canApprove: req.can('invoices.approve') && inv.status === 'pending' && !acted,
+        canApprove: req.can('invoices.approve') && mayApprove(req) && inv.status === 'pending' && !acted,
+        requiredApprovers: requiredTitles(req),
         canPay: req.can('invoices.pay') && inv.status === 'approved',
         canPost: req.can('invoices.post') && ['approved', 'paid'].includes(inv.status) && !inv.posted_at,
         vendorInsurance: inv.kind !== 'payment' && req.a.enabled.includes('insurance') && req.can('insurance.vendors')
@@ -163,6 +173,8 @@ module.exports = {
 
     r.post('/:id(\\d+)/approve', wrap(async (req, res) => {
       req.need('invoices.approve');
+      if (!mayApprove(req)) fail(403, `In this HOA, invoices are approved by the ${requiredTitles(req).join(' and the ')}.`);
+      const need = requiredTitles(req);
       const result = await db.tx(async (t) => {
         const inv = await t.one('SELECT * FROM invoices WHERE id=? AND association_id=? FOR UPDATE', [req.params.id, req.a.id]);
         if (!inv) fail(404, 'Invoice not found.');
@@ -171,10 +183,16 @@ module.exports = {
         if (mine) fail(400, 'You already acted on this invoice.');
         await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'approve', str(req.body.note, 500) || null]);
         const n = (await t.one("SELECT COUNT(*) AS n FROM invoice_events WHERE invoice_id=? AND action='approve'", [inv.id])).n;
-        const done = n >= inv.approvals_needed;
+        // Named approvers (such as President and Treasurer) must each have approved, as well as the count being met.
+        let covered = true;
+        if (need.length) {
+          const who = await t.q("SELECT m.title FROM invoice_events e JOIN memberships m ON m.user_id=e.user_id AND m.association_id=? AND m.active=1 WHERE e.invoice_id=? AND e.action='approve'", [req.a.id, inv.id]);
+          covered = need.every((want) => who.some((w) => titleMatches(w.title, want)));
+        }
+        const done = n >= Math.max(inv.approvals_needed, need.length) && covered;
         if (done) {
           await t.q("UPDATE invoices SET status='approved', approved_at=UTC_TIMESTAMP() WHERE id=?", [inv.id]);
-          await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, null, 'approved', `Fully approved (${n} of ${inv.approvals_needed})`]);
+          await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, null, 'approved', `Fully approved (${n} of ${Math.max(inv.approvals_needed, need.length)})`]);
         }
         return { inv, done, n };
       });
@@ -216,6 +234,21 @@ module.exports = {
       await db.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'posted', str(req.body.note, 500) || null]);
       await L.audit(req, 'invoice.posted', 'invoice', inv.id);
       res.json({ ok: true });
+    }));
+
+    // Who must approve: a list of director titles, for example President and Treasurer. Empty means any directors under the count rule.
+    r.get('/approvers', wrap(async (req, res) => {
+      req.need('invoices.view');
+      res.json({ approvers: requiredTitles(req) });
+    }));
+    r.post('/approvers', wrap(async (req, res) => {
+      req.need('settings.manage');
+      const list = (Array.isArray(req.body.approvers) ? req.body.approvers : []).map((x) => str(x, 60)).filter(Boolean).slice(0, 5);
+      const s = req.a.settings;
+      s.invoiceApprovers = list;
+      await db.q('UPDATE associations SET settings=? WHERE id=?', [JSON.stringify(s), req.a.id]);
+      await L.audit(req, 'invoice.approvers', 'association', req.a.id, { approvers: list });
+      res.json({ ok: true, approvers: list });
     }));
 
     r.post('/:id(\\d+)/comment', wrap(async (req, res) => {
