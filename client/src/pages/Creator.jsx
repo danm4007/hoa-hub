@@ -27,6 +27,7 @@ export default function Creator() {
               <div className="sub small">{x.homes} homes · {x.people} people · started {fmtDate(x.createdAt)}</div>
               <div className="wrap" style={{ marginTop: 6 }}>{x.creatorAccess ? <Badge level="ok">Support access on</Badge> : <Badge level="bad">Locked out by their board</Badge>}</div>
             </div>
+            {x.creatorAccess && <a className="btn secondary" href={`/a/${x.id}/records/import`}>Import files</a>}
             {x.creatorAccess && <a className="btn secondary" href={`/a/${x.id}`}>Open</a>}
           </div>
         ))}
