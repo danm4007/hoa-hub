@@ -48,6 +48,7 @@ async function main() {
 
   app.get('/api/health', (req, res) => res.json({ ok: true }));
   app.use('/api/auth', core.buildAuthRouter(modules));
+  app.use('/api/creator', core.requireUser, core.buildCreatorRouter(modules));
 
   // Public pages some modules offer (e.g. the parking plate lookup for security or towing).
   for (const m of modules) {

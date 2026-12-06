@@ -18,6 +18,9 @@ module.exports = {
   baseUrl: (env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''),
   sessionSecret: env.SESSION_SECRET || 'dev-only-secret-change-me',
   cronSecret: env.CRON_SECRET || '',
+  // Emails of the app's creator(s), comma separated. When set, only these accounts are creators.
+  // When empty, the account that ran first-time setup (marked in the database) is the creator.
+  creatorEmails: (env.CREATOR_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   isProd: env.NODE_ENV === 'production',
   db: {
     // On Hostinger 'localhost' can resolve to IPv6; the database listens on 127.0.0.1.
