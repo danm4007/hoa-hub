@@ -29,6 +29,10 @@ const DEFAULTS = {
   'threads.create': ['board'],
   'threads.decide': ['board'],
   'threads.archive': ['board:admin'], // archive or restore a thread, remove or restore any message
+  // To-do list (action items for the board and the property manager)
+  'todos.view': STAFF,
+  'todos.manage': ['board'],
+  'todos.done': STAFF,
   // Invoices
   'invoices.view': FIN,
   'invoices.upload': FIN, // send an invoice or payment request to the board
