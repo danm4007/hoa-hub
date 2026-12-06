@@ -12,6 +12,7 @@ import { ThreadsList, ThreadNew, ThreadDetail } from './pages/Threads';
 import Parking from './pages/Parking';
 import { ArcList, ArcNew, ArcDetail } from './pages/Arc';
 import Creator from './pages/Creator';
+import ImportFiles from './pages/ImportFiles';
 import { RecordsHome, RecordsFolder } from './pages/Records';
 import { Members, Settings, Account, Activity } from './pages/Admin';
 
@@ -145,6 +146,7 @@ function HoaShell() {
           </>}
           {has('records') && <>
             <Route path="records" element={<RecordsHome />} />
+            <Route path="records/import" element={<ImportFiles />} />
             <Route path="records/:fid" element={<RecordsFolder />} />
           </>}
           <Route path="members" element={<Members />} />
