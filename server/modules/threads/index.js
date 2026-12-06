@@ -159,6 +159,17 @@ module.exports = {
       res.json({ ok: true });
     }));
 
+    // The app creator only: rewrite a message in place (tidying). No notification, date and author are kept, the old text is audited.
+    r.post('/:id(\\d+)/messages/:mid(\\d+)/edit', wrap(async (req, res) => {
+      req.needCreator();
+      const t = await load(req, req.params.id);
+      const m = await loadMessage(req, t);
+      const body = str(req.body.body, 8000, { required: true, label: 'The message' });
+      await db.q('UPDATE thread_messages SET body=? WHERE id=?', [body, m.id]);
+      await L.audit(req, 'thread.message.edit', 'thread', t.id, { messageId: m.id, previous: m.body });
+      res.json({ ok: true });
+    }));
+
     // The app creator only: delete a thread (or one message) for good, including attachments.
     r.post('/:id(\\d+)/delete', wrap(async (req, res) => {
       req.needCreator();
