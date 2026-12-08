@@ -1,4 +1,4 @@
-// Parking passes: residents request, the board or management approves and issues a numbered pass,
+// Parking passes: residents request guest passes (no long-term resident passes; parking is limited), the board or management approves and issues a numbered pass,
 // and security or the towing company checks plates on a lookup page.
 const db = require('../../db');
 const L = require('../../lib');
@@ -7,7 +7,6 @@ const { fail, wrap, str } = L;
 const norm = (p) => String(p || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20);
 const today = (tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'America/New_York' }).format(new Date());
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-const addMonths = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCMonth(x.getUTCMonth() + n); return x.toISOString().slice(0, 10); };
 
 function effective(p, tz) {
   if (p.status !== 'issued') return p.status;
@@ -93,15 +92,13 @@ module.exports = {
       if (!req.m.unit) fail(400, 'Your account is not linked to a unit yet. Ask the board.');
       const plate = str(req.body.plate, 20, { required: true, label: 'License plate' }).toUpperCase();
       if (norm(plate).length < 2) fail(400, 'Enter the license plate.');
-      const kind = req.body.kind === 'resident' ? 'resident' : 'guest';
+      if (req.body.kind === 'resident') fail(400, 'Only guest passes can be requested.');
+      const kind = 'guest';
       const s = req.a.settings.parking;
       const start = /^\d{4}-\d{2}-\d{2}$/.test(req.body.startsOn || '') ? req.body.startsOn : today(req.a.timezone);
       if (start < today(req.a.timezone)) fail(400, 'The start date cannot be in the past.');
-      let end;
-      if (kind === 'guest') {
-        const days = Math.max(1, Math.min(s.guestMaxDays, Number(req.body.days) || 1));
-        end = addDays(start, days - 1);
-      } else end = addMonths(start, s.residentMonths);
+      const days = Math.max(1, Math.min(s.guestMaxDays, Number(req.body.days) || 1));
+      const end = addDays(start, days - 1);
       const rr = await db.q(`INSERT INTO parking_passes (association_id, unit_id, requested_by, plate, plate_norm, plate_state, vehicle, kind, starts_on, ends_on)
         VALUES (?,?,?,?,?,?,?,?,?,?)`, [req.a.id, req.m.unit.id, req.user.id, plate, norm(plate), str(req.body.plateState, 4).toUpperCase() || null, str(req.body.vehicle, 120) || null, kind, start, end]);
       await L.audit(req, 'parking.request', 'parking_pass', rr.insertId, { plate, kind });

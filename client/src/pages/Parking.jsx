@@ -32,16 +32,14 @@ export default function Parking() {
       {data.canRequest && (data.noUnit ? <div className="note">Your account isn't linked to a home yet, so you can't request passes. Ask the board.</div> : (
         <form className="card" onSubmit={request}>
           <div className="strong">Request a pass</div>
-          <Field label="Pass type">
-            <Pills value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={[{ value: 'guest', label: `Guest · up to ${data.rules.guestMaxDays} days` }, { value: 'resident', label: `Resident · ${data.rules.residentMonths} months` }]} />
-          </Field>
+          <div className="sub small">Guest pass · up to {data.rules.guestMaxDays} days</div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px', gap: 10 }}>
             <Field label="License plate"><input className="in" required autoCapitalize="characters" value={f.plate} onChange={(e) => setF({ ...f, plate: e.target.value })} placeholder="ABC1234" /></Field>
             <Field label="State"><input className="in" maxLength={2} autoCapitalize="characters" value={f.plateState} onChange={(e) => setF({ ...f, plateState: e.target.value })} /></Field>
           </div>
           <Field label="Vehicle (optional)"><input className="in" value={f.vehicle} onChange={(e) => setF({ ...f, vehicle: e.target.value })} placeholder="Gray Honda Civic" /></Field>
           <Field label="Start date"><input className="in" type="date" min={todayIn(tz)} value={f.startsOn} onChange={(e) => setF({ ...f, startsOn: e.target.value })} /></Field>
-          {f.kind === 'guest' && <Field label="Number of days"><input className="in" type="number" min="1" max={data.rules.guestMaxDays} value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} /></Field>}
+          <Field label="Number of days"><input className="in" type="number" min="1" max={data.rules.guestMaxDays} value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} /></Field>
           <button className="btn block mt" disabled={a.busy}>Request pass</button>
         </form>
       ))}
