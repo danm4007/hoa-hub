@@ -151,10 +151,7 @@ export function Settings() {
       </div>
       <Label>Parking</Label>
       <div className="card">
-        <div className="grid2" style={{ gridTemplateColumns: '1fr 1fr' }}>
-          <Field label="Longest guest pass (days)"><input className="in" type="number" min="1" max="90" value={s.guestMaxDays} onChange={(e) => set('guestMaxDays', e.target.value)} /></Field>
-          <Field label="Resident pass length (months)"><input className="in" type="number" min="1" max="36" value={s.residentMonths} onChange={(e) => set('residentMonths', e.target.value)} /></Field>
-        </div>
+        <Field label="Longest guest pass (days)"><input className="in" type="number" min="1" max="90" value={s.guestMaxDays} onChange={(e) => set('guestMaxDays', e.target.value)} /></Field>
         <Field label="Private lookup link for security or towing" hint="Anyone with this link can check whether a plate has a pass. They see the pass number, unit and dates, nothing else.">
           <input className="in" readOnly value={data.lookupUrl} onFocus={(e) => e.target.select()} />
         </Field>
