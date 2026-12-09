@@ -7,7 +7,8 @@ function Brand({ sub }) {
   return (
     <div className="mb">
       <div className="logo"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#5EEAD4" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" /></svg></div>
-      <h1 style={{ fontSize: 28, marginTop: 14 }}>HOA Hub</h1>
+      <h1 style={{ fontSize: 28, marginTop: 14 }}>Our HOA Office</h1>
+      <p className="sub" style={{ fontSize: 14, marginTop: 2, fontWeight: 600, color: 'var(--accent)' }}>Keeps your board in control.</p>
       {sub ? <p className="sub" style={{ fontSize: 15 }}>{sub}</p> : null}
     </div>
   );
@@ -55,7 +56,7 @@ export function Setup() {
   const a = useAction();
   useEffect(() => { api.get('/api/auth/setup').then((r) => setNeeded(r.needed)); }, []);
   if (needed === null) return <Loading />;
-  if (!needed) return <div className="center-page"><Brand /><p>This HOA Hub is already set up. <Link to="/login">Sign in</Link>.</p></div>;
+  if (!needed) return <div className="center-page"><Brand /><p>This HOA's office is already set up. <Link to="/login">Sign in</Link>.</p></div>;
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const submit = (e) => {
     e.preventDefault();
@@ -104,7 +105,7 @@ export function AcceptInvite() {
       <form className="card" onSubmit={submit}>
         <div className="sub">Email: <b>{inv.email}</b></div>
         {inv.existingUser ? (
-          <Field label="Your HOA Hub password" hint="You already have an account. Sign in with it to add this HOA.">
+          <Field label="Your existing password" hint="You already have an account. Sign in with it to add this HOA.">
             <input className="in" type="password" required autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
           </Field>
         ) : (

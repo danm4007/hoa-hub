@@ -2,7 +2,7 @@
   "name": "hoa-hub",
   "version": "0.1.0",
   "private": true,
-  "description": "HOA Hub: HOA-owned records, approvals and communication for boards, owners, management and counsel.",
+  "description": "Our HOA Office: HOA-owned records, approvals and communication for boards, owners, management and counsel.",
   "main": "server/index.js",
   "engines": {
     "node": ">=20"

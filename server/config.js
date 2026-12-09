@@ -14,7 +14,7 @@ if (fs.existsSync(envFile)) {
 const env = process.env;
 module.exports = {
   port: Number(env.PORT || 3000),
-  appName: env.APP_NAME || 'HOA Hub',
+  appName: env.APP_NAME || 'Our HOA Office',
   baseUrl: (env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''),
   sessionSecret: env.SESSION_SECRET || 'dev-only-secret-change-me',
   cronSecret: env.CRON_SECRET || '',
