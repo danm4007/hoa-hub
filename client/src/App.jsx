@@ -14,6 +14,7 @@ import Todos from './pages/Todos';
 import { ArcList, ArcNew, ArcDetail } from './pages/Arc';
 import { RequestsList, RequestNew, RequestDetail } from './pages/Requests';
 import Creator from './pages/Creator';
+import Invitations from './pages/Invitations';
 import ImportFiles from './pages/ImportFiles';
 import { RecordsHome, RecordsFolder } from './pages/Records';
 import { Members, Settings, Account, Activity } from './pages/Admin';
@@ -160,6 +161,7 @@ function HoaShell() {
             <Route path="records/:fid" element={<RecordsFolder />} />
           </>}
           <Route path="members" element={<Members />} />
+          <Route path="invitations" element={<Invitations />} />
           <Route path="settings" element={<Settings />} />
           <Route path="activity" element={<Activity />} />
           <Route path="account" element={<Account />} />

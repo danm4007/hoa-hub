@@ -12,6 +12,7 @@ export default function Home() {
   const greeting = me.unit ? me.unit.label : me.title || me.roleLabel;
   const adminTiles = [];
   if (me.perms['members.view']) adminTiles.push({ to: `${base}/members`, icon: 'members', name: 'People & access', hint: 'Invite, remove, roles' });
+  if (me.perms['members.manage']) adminTiles.push({ to: `${base}/invitations`, icon: 'bell', name: 'Invitations & sign-in link', hint: 'Resend invites, email the app address' });
   if (me.perms['settings.manage']) adminTiles.push({ to: `${base}/settings`, icon: 'settings', name: 'HOA settings', hint: 'Rules, features, homes' });
   if (me.perms['audit.view']) adminTiles.push({ to: `${base}/activity`, icon: 'activity', name: 'Activity log', hint: 'Every change, time-stamped' });
   if (auth && auth.me && auth.me.user && auth.me.user.isCreator) adminTiles.push({ to: '/creator', icon: 'creator', name: 'Creator console', hint: 'All HOAs, set up a new one' });

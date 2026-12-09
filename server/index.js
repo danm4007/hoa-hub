@@ -72,6 +72,7 @@ async function main() {
     scoped.use(`/${m.key}`, core.moduleGate(m.key), mr);
   }
   scoped.use('/', core.buildCoreRouter(modules));
+  app.use('/api/a/:aid/people', core.associationContext(modules), require('./people')());
   app.use('/api/a/:aid', core.associationContext(modules), scoped);
 
   // Periodic jobs (reminders, expirations). Runs in-process and can also be triggered by a cron URL.
