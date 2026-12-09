@@ -378,7 +378,7 @@ module.exports = {
         const approved = t.approve === t.total;
         const names = dirs.map((d) => d.name).join(', ');
         const reasons = votes.map((v) => v.note).filter(Boolean).join('\n');
-        const how = `Decided by unanimous written consent of all ${t.total} director${t.total === 1 ? '' : 's'} (${names}), recorded in HOA Hub.`;
+        const how = `Decided by unanimous written consent of all ${t.total} director${t.total === 1 ? '' : 's'} (${names}), recorded in Our HOA Office.`;
         const fid = await finalize(req, x, approved, reasons, { via: 'consent', votesFor: approved ? t.total : 0, votesAgainst: approved ? 0 : t.total, votesAbstain: 0, how });
         return res.json({ ok: true, result: approved ? 'approved' : 'denied', fileId: fid });
       }
