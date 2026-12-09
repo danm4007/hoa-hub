@@ -42,7 +42,13 @@ async function main() {
     res.setHeader('Cache-Control', 'no-store'); // never let a CDN or browser keep API answers
     if (req.method === 'GET' || req.method === 'HEAD') return next();
     const origin = req.get('origin');
-    if (origin && config.isProd && !config.baseUrl.startsWith(origin)) return res.status(403).json({ error: 'Blocked request.' });
+    // Allowed: our BASE_URL, or the same address the page was served from (so a second domain
+    // pointed at this app, or an old one, keeps working). A post from any other site is refused.
+    let originHost = '';
+    try { originHost = new URL(origin).host; } catch { originHost = ''; }
+    const ownHost = req.get('x-forwarded-host') || req.get('host') || '';
+    const sameSite = originHost && ownHost.split(',')[0].trim().toLowerCase() === originHost.toLowerCase();
+    if (origin && config.isProd && !config.baseUrl.startsWith(origin) && !sameSite) return res.status(403).json({ error: 'Blocked request.' });
     next();
   });
 
