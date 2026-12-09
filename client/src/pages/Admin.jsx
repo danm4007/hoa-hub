@@ -68,6 +68,8 @@ export function Members() {
         </div>
       )}
 
+      {canManage && <Link className="btn secondary block mt" to={`${base}/invitations`}>Resend invitations or email everyone the sign-in link</Link>}
+
       {data.invites.length > 0 && (
         <>
           <Label>Waiting to accept</Label>
@@ -264,6 +266,8 @@ const ACTION_LABELS = {
   'thread.create': 'Started a thread', 'thread.decision': 'Recorded a decision', 'thread.access': 'Changed thread access', 'thread.archive': 'Archived a thread',
   'parking.request': 'Requested a parking pass', 'parking.issue': 'Issued a parking pass', 'parking.deny': 'Denied a parking pass', 'parking.revoke': 'Revoked a parking pass',
   'records.folder.create': 'Created a folder', 'email.test': 'Sent a test email',
+  'member.reinvite': 'Sent an invitation again', 'member.signin_reminder': 'Emailed everyone the sign-in link',
+  'requests.submit': 'Sent a resident report', 'requests.comment': 'Added to a resident report', 'requests.status': 'Changed a resident report status', 'requests.withdraw': 'Withdrew a resident report',
   'insurance.policy.add': 'Added an HOA insurance policy', 'insurance.policy.renew': 'Added an HOA policy renewal', 'insurance.policy.update': 'Edited an HOA insurance policy', 'insurance.policy.remove': 'Removed an HOA insurance policy',
   'insurance.owner.upload': 'Uploaded a home insurance policy', 'insurance.owner.reject': 'Asked an owner for a new policy copy', 'insurance.owner.request': 'Asked owners to upload their policies', 'insurance.export': 'Downloaded the owner insurance list',
   'insurance.vendor.add': 'Added a vendor insurance certificate', 'insurance.vendor.remove': 'Removed a vendor insurance certificate',
