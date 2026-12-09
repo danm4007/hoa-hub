@@ -12,6 +12,7 @@ import { ThreadsList, ThreadNew, ThreadDetail } from './pages/Threads';
 import Parking from './pages/Parking';
 import Todos from './pages/Todos';
 import { ArcList, ArcNew, ArcDetail } from './pages/Arc';
+import { RequestsList, RequestNew, RequestDetail } from './pages/Requests';
 import Creator from './pages/Creator';
 import ImportFiles from './pages/ImportFiles';
 import { RecordsHome, RecordsFolder } from './pages/Records';
@@ -75,6 +76,7 @@ function navFor(ctx) {
     if (has('meetings')) items.push({ to: `${base}/meetings`, label: 'Meetings', icon: 'meetings' });
     if (has('arc')) items.push({ to: `${base}/arc`, label: 'Exterior', icon: 'arc' });
     if (has('parking')) items.push({ to: `${base}/parking`, label: 'Parking', icon: 'parking' });
+    if (has('requests')) items.push({ to: `${base}/requests`, label: 'Report', icon: 'requests' });
   } else if (role === 'bookkeeper') {
     if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
     if (has('dues')) items.push({ to: `${base}/dues`, label: 'Dues', icon: 'dues' });
@@ -146,6 +148,11 @@ function HoaShell() {
             <Route path="arc" element={<ArcList />} />
             <Route path="arc/new" element={<ArcNew />} />
             <Route path="arc/:id" element={<ArcDetail />} />
+          </>}
+          {has('requests') && <>
+            <Route path="requests" element={<RequestsList />} />
+            <Route path="requests/new" element={<RequestNew />} />
+            <Route path="requests/:id" element={<RequestDetail />} />
           </>}
           {has('records') && <>
             <Route path="records" element={<RecordsHome />} />

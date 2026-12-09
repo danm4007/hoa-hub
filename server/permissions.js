@@ -59,6 +59,9 @@ const DEFAULTS = {
   'arc.view_all': STAFF,
   'arc.review': STAFF, // comment, ask for more information, recommend
   'arc.decide': ['board'], // approve or deny
+  // Resident reports (problems and complaints, with photos)
+  'requests.submit': ['owner', 'tenant'],
+  'requests.manage': STAFF, // see every report, reply, update the status
   // Projects & quotes
   'projects.view': ['owner', 'tenant', 'board', 'manager'],
   'projects.quotes': STAFF,
