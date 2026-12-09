@@ -119,7 +119,7 @@ export function useBase() {
 export function Page({ title, back, children, right }) {
   const nav = useNavigate();
   const h = useHoa();
-  useEffect(() => { document.title = `${title} · ${h ? h.association.name : 'HOA Hub'}`; }, [title, h]);
+  useEffect(() => { document.title = `${title} · ${h ? h.association.name : 'Our HOA Office'}`; }, [title, h]);
   return (
     <>
       <header className="topbar">
