@@ -1,4 +1,4 @@
-# HOA Hub
+# Our HOA Office
 
 HOA-owned records, approvals and communication for boards, owners, tenants, management companies, bookkeepers and attorneys.
 
@@ -15,7 +15,7 @@ Open the site: it shows a one-time setup page that creates the HOA and its first
 
 ## Architectural requests, year folders, archive and the creator login
 
-- **Architectural requests** (`arc` module): owners apply using the same questions as a paper ACC form; the manager and board review, ask for more information, and the board approves or denies. A PDF decision letter is filed in Records > Architectural applications under the year. A board member cannot decide an application for their own home. Review time (business days) is a setting.
+- **Architectural requests** (`arc` module): owners apply using the same questions as a paper ACC form; the manager and board review and ask for more information. Only the full board decides: at a board meeting (the vote is recorded) or by unanimous consent of every director in the app; a split vote sends it to the next meeting. A PDF decision letter stating how the board decided is filed in Records > Architectural applications under the year. A director cannot vote on an application for their own home. Review time (business days) is a setting.
 - **Year folders**: Meeting notices & minutes, Budgets & financials, Vendor contracts & quotes and Architectural applications are organized by year, newest first. Board admins can add earlier years; search covers every folder and year.
 - **Archive vs delete**: board admins archive and restore threads, messages and files (hidden, kept, logged). Only the creator can delete permanently.
 - **Creator**: the account that ran first-time setup (or the emails in `CREATOR_EMAILS`) can open every HOA and set up new ones at `/creator`. Each HOA's board can switch "Creator support access" off in Settings. Creator actions are marked in the activity log.

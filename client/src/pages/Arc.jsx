@@ -15,7 +15,7 @@ export function ArcList() {
   const shown = data.requests.filter((r) => (filter === 'all' ? true : filter === 'open' ? open(r) : !open(r)));
   return (
     <Page title="Architectural requests">
-      <p className="sub" style={{ marginTop: 0 }}>{data.staff ? 'Applications from owners to change the outside of their homes. Review, ask questions, then approve or deny. Decisions are filed in the records vault by year.' : `Apply before changing the outside of your home. Work cannot begin until you receive approval in writing. Reviews take up to ${data.reviewDays} business days.`}</p>
+      <p className="sub" style={{ marginTop: 0 }}>{data.staff ? 'Applications from owners to change the outside of their homes. The board decides each one at a board meeting or by unanimous consent of every director. Decisions are filed in the records vault by year.' : `Apply before changing the outside of your home. Work cannot begin until you receive approval in writing. Reviews take up to ${data.reviewDays} business days.`}</p>
       {data.noUnit && <div className="note">Your account isn't linked to a home yet. Ask the board.</div>}
       {data.canSubmit && <Link className="btn block mb" to={`${base}/arc/new`}>New application</Link>}
       <div className="wrap mb">
@@ -124,6 +124,8 @@ export function ArcDetail() {
   const [internal, setInternal] = useState(false);
   const [files, setFiles] = useState([]);
   const [note, setNote] = useState('');
+  const [voteNote, setVoteNote] = useState('');
+  const [mtg, setMtg] = useState({ meetingId: '', meetingDate: '', votesFor: '', votesAgainst: '', votesAbstain: '' });
   const a = useAction();
   if (error) return <Page title="Application" back={`${base}/arc`}><ErrorBox error={error} /></Page>;
   if (!data) return <Page title="Application" back={`${base}/arc`}><Loading /></Page>;
@@ -133,11 +135,27 @@ export function ArcDetail() {
     files.forEach((x) => fd.append('files', x));
     a.run(async () => { await api.form(`/api${base}/arc/${id}/comments`, fd); setBody(''); setFiles([]); setInternal(false); toast(requestInfo ? 'Owner asked for more information.' : 'Added.'); reload(); });
   };
-  const decide = (decision) => {
-    if (decision === 'denied' && !note.trim()) return a.setError(new Error('Write the reason for denying. The owner will see it.'));
-    if (!confirmAsk(decision === 'approved' ? 'Approve this application? A signed approval letter is filed in the records and the owner is notified.' : 'Deny this application? A denial letter with your reason is filed and the owner is notified.')) return;
-    a.run(async () => { await api.post(`/api${base}/arc/${id}/decision`, { decision, note }); toast(decision === 'approved' ? 'Approved. Letter filed in the records.' : 'Denied. Letter filed in the records.'); setNote(''); reload(); });
+  const board = data.board;
+  const vote = (v) => {
+    if (v === 'deny' && !voteNote.trim()) return a.setError(new Error('Write your reason for denying.'));
+    if (!confirmAsk(v === 'approve' ? 'Vote to approve? It is approved only if every director votes to approve.' : 'Vote to deny? If any director votes differently, it goes to the next board meeting.')) return;
+    a.run(async () => {
+      const res = await api.post(`/api${base}/arc/${id}/vote`, { vote: v, note: voteNote });
+      toast(res.result === 'approved' ? 'Unanimous. Approved, letter filed in the records.' : res.result === 'denied' ? 'Unanimous. Denied, letter filed in the records.' : res.result === 'meeting' ? 'Not unanimous. It goes to the next board meeting.' : `Vote recorded. ${res.voted} of ${res.total} directors have voted.`);
+      setVoteNote(''); reload();
+    });
   };
+  const record = (decision) => {
+    if (!mtg.meetingId && !mtg.meetingDate) return a.setError(new Error('Choose the board meeting, or enter the date it was held.'));
+    if (mtg.votesFor === '' || mtg.votesAgainst === '') return a.setError(new Error('Enter how many directors voted for and against.'));
+    if (decision === 'denied' && !note.trim()) return a.setError(new Error('Write the reason for denying. The owner will see it.'));
+    if (!confirmAsk(decision === 'approved' ? 'Record that the board approved this at the meeting? The approval letter is filed and the owner is notified.' : 'Record that the board denied this at the meeting? The denial letter is filed and the owner is notified.')) return;
+    a.run(async () => { await api.post(`/api${base}/arc/${id}/decision`, { decision, note, ...mtg }); toast('Decision recorded. Letter filed in the records.'); setNote(''); reload(); });
+  };
+  const voteLabel = (v) => (v === 'approve' ? 'Approve' : v === 'deny' ? 'Deny' : 'Not voted');
+  const howDecided = r.decidedVia === 'meeting'
+    ? `at the board meeting on ${fmtDate(r.meetingDate)}${r.meetingTitle ? ` (${r.meetingTitle})` : ''} · vote ${r.votesFor} for, ${r.votesAgainst} against${r.votesAbstain ? `, ${r.votesAbstain} abstaining` : ''}`
+    : r.decidedVia === 'consent' ? `by unanimous written consent of all ${r.votesFor || r.votesAgainst} directors` : null;
   return (
     <Page title="Application" back={`${base}/arc`}>
       <div className="card">
@@ -160,7 +178,7 @@ export function ArcDetail() {
       )}
       {r.decision && (
         <div className="card mt" style={{ borderColor: r.decision === 'approved' ? '#86EFAC' : '#FCA5A5', background: r.decision === 'approved' ? '#F0FDF4' : '#FEF2F2' }}>
-          <b>{r.decision === 'approved' ? 'Approved' : 'Denied'}</b> by {r.decidedBy} · {fmtDate(r.decidedAt, tz)}
+          <b>{r.decision === 'approved' ? 'Approved' : 'Denied'} by the board</b> {howDecided || `(recorded by ${r.decidedBy})`} · {fmtDate(r.decidedAt, tz)}
           {r.decisionNote && <div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{r.decisionNote}</div>}
           {r.decisionFileId && <div className="mt"><FileLink id={r.decisionFileId} name="Open the decision letter (PDF)" /></div>}
         </div>
@@ -186,12 +204,55 @@ export function ArcDetail() {
         </form>
       )}
       <ErrorBox error={a.error} />
-      {can.conflict && <div className="note mt">This is an application for your own home, so another board member has to decide it.</div>}
-      {can.decide && (
-        <div className="card mt">
-          <Field label="Conditions or reason" hint="Optional for approval (for example, setbacks or colors). Required for denial: the owner sees it in the letter."><textarea className="in" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
-          <div className="wrap mt"><button className="btn" disabled={a.busy} onClick={() => decide('approved')}>Approve</button><button className="btn danger" disabled={a.busy} onClick={() => decide('denied')}>Deny</button></div>
-        </div>
+      {can.conflict && <div className="note mt">This is an application for your own home, so you can't vote on it. The rest of the board decides it at a board meeting.</div>}
+      {board && ['submitted', 'info_needed'].includes(r.status) && (
+        <>
+          <Label>Board decision</Label>
+          <div className="card">
+            <div className="sub small">Architectural requests are approved or denied only by the full board: at a board meeting, or by unanimous consent of every director here in the app.</div>
+            {r.forMeeting && <div className="note mt">The directors did not all vote the same way. Put this on the next board meeting agenda and record the decision below after the meeting.</div>}
+            {!r.forMeeting && board.conflictDirector && <div className="note mt">A director applied for this home, so unanimous consent isn't possible. Decide it at a board meeting.</div>}
+            {!r.forMeeting && !board.conflictDirector && (
+              <>
+                <div className="between mt"><b>Unanimous consent</b><span className="sub small">{board.approve} approve · {board.deny} deny · {board.total - board.approve - board.deny} waiting</span></div>
+                <div className="stack mt" style={{ gap: 4 }}>
+                  {board.directors.map((d, i) => (
+                    <div key={i} className="between small">
+                      <span>{d.name}{d.title ? ` (${d.title})` : ''}{d.me ? ' · you' : ''}</span>
+                      <Badge level={d.vote === 'approve' ? 'ok' : d.vote === 'deny' ? 'bad' : 'mute'}>{voteLabel(d.vote)}</Badge>
+                    </div>
+                  ))}
+                </div>
+                {can.vote && (
+                  <div className="mt">
+                    <Field label="Your conditions or reason" hint="Optional when approving. Required when denying."><textarea className="in" value={voteNote} onChange={(e) => setVoteNote(e.target.value)} /></Field>
+                    <div className="wrap mt"><button className="btn" disabled={a.busy} onClick={() => vote('approve')}>Vote to approve</button><button className="btn danger" disabled={a.busy} onClick={() => vote('deny')}>Vote to deny</button></div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+          {can.decide && (
+            <div className="card mt">
+              <b>Record a board meeting decision</b>
+              <div className="sub small">Use this after the board votes on it at a meeting.</div>
+              <Field label="Board meeting">
+                <select className="in" value={mtg.meetingId} onChange={(e) => setMtg({ ...mtg, meetingId: e.target.value })}>
+                  <option value="">{board.meetings.length ? 'Choose the meeting' : 'No board meetings in the app yet'}</option>
+                  {board.meetings.map((m) => <option key={m.id} value={m.id}>{fmtDate(m.date, tz)} · {m.title}</option>)}
+                </select>
+              </Field>
+              {!mtg.meetingId && <Field label="Or the date it was held"><input className="in" type="date" value={mtg.meetingDate} onChange={(e) => setMtg({ ...mtg, meetingDate: e.target.value })} /></Field>}
+              <div className="wrap">
+                <Field label="Voted for"><input className="in" type="number" min="0" style={{ width: 90 }} value={mtg.votesFor} onChange={(e) => setMtg({ ...mtg, votesFor: e.target.value })} /></Field>
+                <Field label="Against"><input className="in" type="number" min="0" style={{ width: 90 }} value={mtg.votesAgainst} onChange={(e) => setMtg({ ...mtg, votesAgainst: e.target.value })} /></Field>
+                <Field label="Abstained"><input className="in" type="number" min="0" style={{ width: 90 }} value={mtg.votesAbstain} onChange={(e) => setMtg({ ...mtg, votesAbstain: e.target.value })} /></Field>
+              </div>
+              <Field label="Conditions or reason" hint="Optional for approval (for example, setbacks or colors). Required for denial: the owner sees it in the letter."><textarea className="in" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+              <div className="wrap mt"><button className="btn" disabled={a.busy} onClick={() => record('approved')}>Board approved</button><button className="btn danger" disabled={a.busy} onClick={() => record('denied')}>Board denied</button></div>
+            </div>
+          )}
+        </>
       )}
       {can.withdraw && <button className="btn secondary block mt" onClick={() => confirmAsk('Withdraw this application?') && a.run(async () => { await api.post(`/api${base}/arc/${id}/withdraw`, {}); reload(); })}>Withdraw application</button>}
     </Page>

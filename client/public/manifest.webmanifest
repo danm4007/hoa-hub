@@ -1,6 +1,6 @@
 {
-  "name": "HOA Hub",
-  "short_name": "HOA Hub",
+  "name": "Our HOA Office",
+  "short_name": "HOA Office",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F4F6F9",

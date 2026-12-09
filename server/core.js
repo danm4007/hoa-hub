@@ -190,7 +190,7 @@ function buildAuthRouter(modules) {
     let user = await db.one('SELECT * FROM users WHERE email=?', [inv.email]);
     const password = String(req.body.password || '');
     if (user) {
-      if (!(user.password_hash && (await bcrypt.compare(password, user.password_hash)))) fail(401, 'Enter your existing HOA Hub password to accept.');
+      if (!(user.password_hash && (await bcrypt.compare(password, user.password_hash)))) fail(401, 'Enter the password you already use for Our HOA Office to accept.');
     } else {
       if (password.length < 10) fail(400, 'Use a password of at least 10 characters.');
       const name = str(req.body.name || inv.name, 120, { required: true, label: 'Name' });

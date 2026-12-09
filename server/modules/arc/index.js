@@ -55,9 +55,34 @@ async function load(req, id) {
 function summary(x, tz) {
   const st = STATUS[x.status] || STATUS.submitted;
   const overdue = OPEN.includes(x.status) && x.due_on && String(x.due_on).slice(0, 10) < today(tz);
-  return { id: x.id, owner: x.owner_names, address: x.property_address, categories: L.parseJson(x.categories, []), other: x.other_text, status: x.status, statusLabel: st.label, level: overdue ? 'bad' : st.level,
-    dueOn: x.due_on ? String(x.due_on).slice(0, 10) : null, overdue, createdAt: L.iso(x.created_at), decidedAt: L.iso(x.decided_at) };
+  const label = x.status === 'submitted' && x.for_meeting ? 'For the next board meeting' : st.label;
+  return { id: x.id, owner: x.owner_names, address: x.property_address, categories: L.parseJson(x.categories, []), other: x.other_text, status: x.status, statusLabel: label, level: overdue ? 'bad' : st.level,
+    forMeeting: !!x.for_meeting, dueOn: x.due_on ? String(x.due_on).slice(0, 10) : null, overdue, createdAt: L.iso(x.created_at), decidedAt: L.iso(x.decided_at) };
 }
+
+// ---- Board approval rule ----
+// An application is decided only by the whole board: at a board meeting (the vote is recorded), or by unanimous
+// written consent, where every director votes the same way in the app. One different vote sends it to a meeting.
+const ymdOf = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
+const conflicted = (x, d) => d.user_id === x.requested_by || (x.unit_id && d.unit_id === x.unit_id);
+// The current directors: active board members whose term has not ended.
+async function directors(req) {
+  const rows = await db.q(`SELECT m.user_id, m.unit_id, m.title, u.name FROM memberships m JOIN users u ON u.id=m.user_id
+    WHERE m.association_id=? AND m.role='board' AND m.active=1 AND (m.ends_on IS NULL OR m.ends_on >= ?) ORDER BY m.id`, [req.a.id, today(req.a.timezone)]);
+  const seen = new Set();
+  return rows.filter((d) => (seen.has(d.user_id) ? false : seen.add(d.user_id)));
+}
+const votesOf = (id) => db.q('SELECT * FROM arc_votes WHERE request_id=? ORDER BY id', [id]);
+// Unanimous consent needs every director to vote. A director applying for their own home cannot vote on it,
+// so their application has to go to a board meeting.
+function consentAllowed(x, dirs) {
+  return dirs.length > 0 && !dirs.some((d) => conflicted(x, d)) && !x.for_meeting;
+}
+const tally = (dirs, votes) => {
+  const by = new Map(votes.map((v) => [v.user_id, v]));
+  const counted = dirs.map((d) => by.get(d.user_id)).filter(Boolean);
+  return { approve: counted.filter((v) => v.vote === 'approve').length, deny: counted.filter((v) => v.vote === 'deny').length, total: dirs.length };
+};
 async function addEvent(requestId, userId, body, { kind = 'event', internal = 0 } = {}) {
   await db.q('INSERT INTO arc_comments (request_id, user_id, kind, internal, body) VALUES (?,?,?,?,?)', [requestId, userId, kind, internal, body]);
 }
@@ -72,7 +97,7 @@ async function attach(req, x, files, labels) {
 }
 
 // The decision letter, filed in the vault under the year it was decided.
-function makeLetter(req, x, approved, note, deciderName, deciderTitle) {
+function makeLetter(req, x, approved, note, how) {
   return new Promise((resolve, reject) => {
     const dir = path.join(config.uploadDir, String(req.a.id));
     fs.mkdirSync(dir, { recursive: true });
@@ -94,11 +119,32 @@ function makeLetter(req, x, approved, note, deciderName, deciderTitle) {
     if (approved) doc.text('Work may begin only as described and under any conditions above. You remain responsible for any permits required by the building and zoning departments and for compliance with the Declarations and Rules & Regulations.').moveDown();
     else doc.text('You may submit a revised application that addresses the reasons above.').moveDown();
     doc.moveDown().font('Helvetica-Bold').text('For Architectural Control Committee / Property Management office use');
-    doc.font('Helvetica').text(`${approved ? 'Approved' : 'Disapproved'}    Date: ${L.fmtDate(new Date(), tz)}    Signed: ${deciderName}${deciderTitle ? ', ' + deciderTitle : ''}`);
+    doc.font('Helvetica').text(`${approved ? 'Approved' : 'Disapproved'} by the Board of Directors    Date: ${L.fmtDate(new Date(), tz)}`);
+    doc.text(how);
     doc.end();
     out.on('finish', () => resolve(p));
     out.on('error', reject);
   });
+}
+
+// Records the board's decision: the letter goes in the vault by year and the owner is notified.
+async function finalize(req, x, approved, note, f) {
+  const letterPath = await makeLetter(req, x, approved, note, f.how);
+  const folder = await records.folderBySlug(req.a.id, 'arc');
+  const year = L.yearIn(new Date(), req.a.timezone);
+  const stat = fs.statSync(letterPath);
+  const fid = await L.saveFile(req, { originalname: `Architectural ${approved ? 'approval' : 'denial'} - ${x.property_address} - #${x.id}.pdf`.replace(/[\\/:*?"<>|]/g, ''), mimetype: 'application/pdf', size: stat.size, path: letterPath },
+    { folderId: folder ? folder.id : null, module: 'arc', visibility: 'staff', year });
+  if (folder) await records.ensureYear(folder.id, year, req.user.id);
+  await db.q(`UPDATE arc_requests SET status=?, decision=?, decision_note=?, decided_by=?, decided_at=UTC_TIMESTAMP(), decision_file_id=?,
+      decided_via=?, meeting_id=?, meeting_date=?, votes_for=?, votes_against=?, votes_abstain=?, for_meeting=0 WHERE id=?`,
+    [approved ? 'approved' : 'denied', approved ? 'approved' : 'denied', note || null, req.user.id, fid,
+      f.via, f.meetingId || null, f.meetingDate || null, f.votesFor, f.votesAgainst, f.votesAbstain || 0, x.id]);
+  await addEvent(x.id, req.user.id, `${approved ? 'Approved' : 'Denied'} by the board. ${f.how}${note ? `\n${approved ? 'Conditions' : 'Reason'}: ${note}` : ''}`);
+  await L.audit(req, approved ? 'arc.approve' : 'arc.deny', 'arc_request', x.id, { address: x.property_address, note, via: f.via, votesFor: f.votesFor, votesAgainst: f.votesAgainst });
+  if (x.requested_by) await L.notifyUser(req.a.id, x.requested_by, `Your architectural request was ${approved ? 'approved' : 'denied'}`, `/arc/${x.id}`, note ? note.slice(0, 200) : null);
+  await L.notifyRoles(req.a.id, ['board', 'manager'], `Architectural request ${approved ? 'approved' : 'denied'}: ${x.property_address}`, `/arc/${x.id}`, f.how, req.user.id);
+  return fid;
 }
 
 module.exports = {
@@ -120,6 +166,7 @@ module.exports = {
       arc_requests: await db.q('SELECT * FROM arc_requests WHERE association_id=?', [aid]),
       arc_comments: await db.q('SELECT c.* FROM arc_comments c JOIN arc_requests x ON x.id=c.request_id WHERE x.association_id=?', [aid]),
       arc_files: await db.q('SELECT f.* FROM arc_files f JOIN arc_requests x ON x.id=f.request_id WHERE x.association_id=?', [aid]),
+      arc_votes: await db.q('SELECT v.* FROM arc_votes v JOIN arc_requests x ON x.id=v.request_id WHERE x.association_id=?', [aid]),
     };
   },
 
@@ -129,7 +176,18 @@ module.exports = {
       const rows = await db.q("SELECT * FROM arc_requests WHERE association_id=? AND status IN ('submitted','info_needed')", [req.a.id]);
       const waiting = rows.filter((x) => x.status === 'submitted');
       const late = rows.filter((x) => x.due_on && String(x.due_on).slice(0, 10) < today(req.a.timezone));
-      if (waiting.length) out.push({ tag: 'Architectural', level: late.length ? 'bad' : 'warn', text: `${waiting.length} architectural request${waiting.length > 1 ? 's' : ''} to review${late.length ? `, ${late.length} past the review date` : ''}`, link: '/arc' });
+      const meeting = waiting.filter((x) => x.for_meeting);
+      const review = waiting.filter((x) => !x.for_meeting);
+      if (req.can('arc.decide') && review.length) {
+        // Directors: the requests still waiting for this director's consent vote.
+        const dirs = await directors(req);
+        const voted = new Set((await db.q(`SELECT request_id FROM arc_votes WHERE user_id=? AND request_id IN (${review.map(() => '?').join(',')})`, [req.user.id, ...review.map((x) => x.id)])).map((v) => v.request_id));
+        const mine = review.filter((x) => !voted.has(x.id) && consentAllowed(x, dirs) && dirs.some((d) => d.user_id === req.user.id));
+        if (mine.length) out.push({ tag: 'Architectural', level: late.length ? 'bad' : 'warn', text: `${mine.length} architectural request${mine.length > 1 ? 's need' : ' needs'} your vote${late.length ? `, ${late.length} past the review date` : ''}`, link: '/arc' });
+      } else if (review.length) {
+        out.push({ tag: 'Architectural', level: late.length ? 'bad' : 'warn', text: `${review.length} architectural request${review.length > 1 ? 's' : ''} to review${late.length ? `, ${late.length} past the review date` : ''}`, link: '/arc' });
+      }
+      if (meeting.length) out.push({ tag: 'Architectural', level: 'warn', text: `${meeting.length} architectural request${meeting.length > 1 ? 's' : ''} to decide at the next board meeting`, link: '/arc' });
     } else if (req.can('arc.submit') && req.m.unit) {
       const rows = await db.q(`SELECT * FROM arc_requests WHERE association_id=? AND unit_id=? AND (status IN ('submitted','info_needed') OR (status IN ('approved','denied') AND decided_at > UTC_TIMESTAMP() - INTERVAL 14 DAY)) ORDER BY id DESC LIMIT 5`, [req.a.id, req.m.unit.id]);
       for (const x of rows) out.push({ tag: 'Architectural', level: STATUS[x.status].level, text: `Your request (${L.parseJson(x.categories, [])[0] || 'exterior change'}): ${STATUS[x.status].label.toLowerCase()}`, link: `/arc/${x.id}` });
@@ -191,16 +249,41 @@ module.exports = {
       const files = await db.q('SELECT af.label, f.id, f.name, f.size_bytes FROM arc_files af JOIN files f ON f.id=af.file_id WHERE af.request_id=? AND f.archived=0 ORDER BY af.id', [x.id]);
       const decider = x.decided_by ? await db.one('SELECT name FROM users WHERE id=?', [x.decided_by]) : null;
       const mine = x.requested_by === req.user.id || (req.m.unit && x.unit_id === req.m.unit.id);
+      const open = OPEN.includes(x.status);
+      const director = req.can('arc.decide') && !mine;
+      // Staff see each director's consent vote; owners see only the outcome and how it was decided.
+      let board = null;
+      if (staff) {
+        const dirs = await directors(req);
+        const votes = await votesOf(x.id);
+        const by = new Map(votes.map((v) => [v.user_id, v]));
+        const t = tally(dirs, votes);
+        const meetings = director && open ? await db.q(`SELECT id, title, starts_at FROM meetings WHERE association_id=? AND kind='board' AND starts_at <= UTC_TIMESTAMP() + INTERVAL 1 DAY
+            ORDER BY starts_at DESC LIMIT 12`, [req.a.id]) : [];
+        board = {
+          consentAllowed: open && consentAllowed(x, dirs),
+          conflictDirector: dirs.some((d) => conflicted(x, d)),
+          directors: dirs.map((d) => { const v = by.get(d.user_id); return { name: d.name, title: d.title, me: d.user_id === req.user.id, conflict: conflicted(x, d), vote: v ? v.vote : null, note: v ? v.note : null, at: v ? L.iso(v.updated_at || v.created_at) : null }; }),
+          approve: t.approve, deny: t.deny, total: t.total,
+          meetings: meetings.map((m) => ({ id: m.id, title: m.title, date: L.iso(m.starts_at) })),
+        };
+      }
+      const myVote = board && board.directors.find((d) => d.me);
+      const meetingRow = x.meeting_id ? await db.one('SELECT title FROM meetings WHERE id=? AND association_id=?', [x.meeting_id, req.a.id]) : null;
       res.json({
         request: { ...summary(x, req.a.timezone), phone: x.phone, email: x.email, other: x.other_text, description: x.description, attachmentsChecked: L.parseJson(x.attachments_checked, []),
           commenceOn: x.commence_on, completionTime: x.completion_time, signature: x.signature, signedAt: L.iso(x.signed_at), initials: x.initials,
-          decision: x.decision, decisionNote: x.decision_note, decidedBy: decider && decider.name, decisionFileId: x.decision_file_id },
+          decision: x.decision, decisionNote: x.decision_note, decidedBy: decider && decider.name, decisionFileId: x.decision_file_id,
+          decidedVia: x.decided_via, meetingDate: ymdOf(x.meeting_date), meetingTitle: meetingRow && meetingRow.title,
+          votesFor: x.votes_for, votesAgainst: x.votes_against, votesAbstain: x.votes_abstain },
+        board,
         files: files.map((f) => ({ id: f.id, name: f.name, label: f.label, size: f.size_bytes })),
         comments: comments.map((c) => ({ id: c.id, by: c.name || 'Someone', kind: c.kind, internal: !!c.internal, body: c.body, at: L.iso(c.created_at), mine: c.user_id === req.user.id })),
         agreements: AGREEMENTS,
         can: {
           review: req.can('arc.review') && OPEN.includes(x.status),
-          decide: req.can('arc.decide') && OPEN.includes(x.status) && x.requested_by !== req.user.id && !(req.m.unit && x.unit_id === req.m.unit.id),
+          decide: director && open,
+          vote: director && open && !!board && board.consentAllowed && !!myVote,
           conflict: req.can('arc.decide') && OPEN.includes(x.status) && (x.requested_by === req.user.id || (req.m.unit && x.unit_id === req.m.unit.id)),
           reply: mine && OPEN.includes(x.status), withdraw: mine && OPEN.includes(x.status),
         },
@@ -226,6 +309,9 @@ module.exports = {
         // The owner answered: the request goes back to review and the review clock restarts.
         const due = addBusinessDays(today(req.a.timezone), req.a.settings.arc.reviewDays || 15);
         await db.q("UPDATE arc_requests SET status='submitted', due_on=? WHERE id=?", [due, x.id]);
+        // New information means the directors look again: any consent votes already cast are cleared.
+        const cleared = await db.q('DELETE FROM arc_votes WHERE request_id=?', [x.id]);
+        if (cleared.affectedRows) await addEvent(x.id, req.user.id, 'The owner added information, so the directors\' consent votes were cleared. Each director votes again.');
         await L.notifyRoles(req.a.id, ['board', 'manager'], `Owner replied: ${x.property_address}`, `/arc/${x.id}`, body.slice(0, 200), req.user.id);
       } else if (!internal && x.requested_by) {
         await L.notifyUser(req.a.id, x.requested_by, 'A note on your architectural request', `/arc/${x.id}`, body.slice(0, 200));
@@ -233,27 +319,71 @@ module.exports = {
       res.json({ ok: true });
     }));
 
+    // A decision made at a board meeting: a director records the meeting and the vote.
     r.post('/:id(\\d+)/decision', wrap(async (req, res) => {
       req.need('arc.decide');
       const x = await load(req, req.params.id);
       if (!OPEN.includes(x.status)) fail(400, 'This request has already been decided or closed.');
-      if (x.requested_by === req.user.id || (req.m.unit && x.unit_id === req.m.unit.id)) fail(403, 'You cannot decide an application for your own home. Another board member must.');
+      if (x.requested_by === req.user.id || (req.m.unit && x.unit_id === req.m.unit.id)) fail(403, 'You cannot record the decision on an application for your own home. Another director must.');
       const approved = req.body.decision === 'approved';
-      if (!approved && req.body.decision !== 'denied') fail(400, 'Choose approve or deny.');
+      if (!approved && req.body.decision !== 'denied') fail(400, 'Choose approved or denied.');
       const note = str(req.body.note, 4000, { required: !approved, label: 'The reason for denying' });
-      const letterPath = await makeLetter(req, x, approved, note, req.user.name, req.m.title === 'Creator' ? '' : req.m.title);
-      const folder = await records.folderBySlug(req.a.id, 'arc');
-      const year = L.yearIn(new Date(), req.a.timezone);
-      const stat = fs.statSync(letterPath);
-      const fid = await L.saveFile(req, { originalname: `Architectural ${approved ? 'approval' : 'denial'} - ${x.property_address} - #${x.id}.pdf`.replace(/[\\/:*?"<>|]/g, ''), mimetype: 'application/pdf', size: stat.size, path: letterPath },
-        { folderId: folder ? folder.id : null, module: 'arc', visibility: 'staff', year });
-      if (folder) await records.ensureYear(folder.id, year, req.user.id);
-      await db.q('UPDATE arc_requests SET status=?, decision=?, decision_note=?, decided_by=?, decided_at=UTC_TIMESTAMP(), decision_file_id=? WHERE id=?',
-        [approved ? 'approved' : 'denied', approved ? 'approved' : 'denied', note || null, req.user.id, fid, x.id]);
-      await addEvent(x.id, req.user.id, `${approved ? 'Approved' : 'Denied'}${note ? ': ' + note : ''}`);
-      await L.audit(req, approved ? 'arc.approve' : 'arc.deny', 'arc_request', x.id, { address: x.property_address, note });
-      if (x.requested_by) await L.notifyUser(req.a.id, x.requested_by, `Your architectural request was ${approved ? 'approved' : 'denied'}`, `/arc/${x.id}`, note ? note.slice(0, 200) : null);
+      let meeting = null;
+      if (req.body.meetingId) {
+        meeting = await db.one("SELECT * FROM meetings WHERE id=? AND association_id=? AND kind='board'", [Number(req.body.meetingId), req.a.id]);
+        if (!meeting) fail(400, 'Choose a board meeting from the list.');
+      }
+      const meetingDate = meeting ? new Intl.DateTimeFormat('en-CA', { timeZone: req.a.timezone || 'America/New_York' }).format(L.fromSql(meeting.starts_at)) : String(req.body.meetingDate || '').slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(meetingDate)) fail(400, 'Choose the board meeting, or enter the date it was held.');
+      if (meetingDate > today(req.a.timezone)) fail(400, 'Record the decision after the meeting is held.');
+      const n = (v) => (v === undefined || v === null || v === '' ? NaN : Number(v));
+      const votesFor = n(req.body.votesFor); const votesAgainst = n(req.body.votesAgainst); const votesAbstain = req.body.votesAbstain === undefined || req.body.votesAbstain === '' ? 0 : n(req.body.votesAbstain);
+      if (![votesFor, votesAgainst, votesAbstain].every((v) => Number.isInteger(v) && v >= 0)) fail(400, 'Enter the number of directors who voted for, against, and abstained.');
+      const dirs = await directors(req);
+      if (votesFor + votesAgainst + votesAbstain > dirs.length) fail(400, `The board has ${dirs.length} director${dirs.length === 1 ? '' : 's'}. The votes add up to more than that.`);
+      if (approved && votesFor <= votesAgainst) fail(400, 'An approval needs more directors voting for it than against it.');
+      if (!approved && votesFor > votesAgainst) fail(400, 'More directors voted for it than against it, so the motion passed. Record it as approved.');
+      const when = L.fmtDate(new Date(meetingDate + 'T12:00:00Z'), 'UTC');
+      const how = `Decided at the board meeting held ${when}${meeting ? ` (${meeting.title})` : ''}. Vote: ${votesFor} for, ${votesAgainst} against${votesAbstain ? `, ${votesAbstain} abstaining` : ''}.`;
+      const fid = await finalize(req, x, approved, note, { via: 'meeting', meetingId: meeting && meeting.id, meetingDate, votesFor, votesAgainst, votesAbstain, how });
       res.json({ ok: true, fileId: fid });
+    }));
+
+    // Unanimous written consent: each director votes in the app. All directors approving approves it;
+    // all denying denies it; any split sends it to the next board meeting.
+    r.post('/:id(\\d+)/vote', wrap(async (req, res) => {
+      req.need('arc.decide');
+      const x = await load(req, req.params.id);
+      if (!OPEN.includes(x.status)) fail(400, 'This request has already been decided or closed.');
+      const dirs = await directors(req);
+      if (!dirs.some((d) => d.user_id === req.user.id)) fail(403, 'Only current directors vote on architectural requests.');
+      if (dirs.some((d) => conflicted(x, d))) fail(400, 'A director applied for their own home, so this request must be decided at a board meeting.');
+      if (x.for_meeting) fail(400, 'The directors did not all agree, so this request goes to the next board meeting.');
+      const vote = req.body.vote === 'approve' ? 'approve' : req.body.vote === 'deny' ? 'deny' : null;
+      if (!vote) fail(400, 'Vote to approve or to deny.');
+      const note = str(req.body.note, 4000, { required: vote === 'deny', label: 'The reason for denying' });
+      await db.q(`INSERT INTO arc_votes (request_id, user_id, vote, note) VALUES (?,?,?,?)
+        ON DUPLICATE KEY UPDATE vote=VALUES(vote), note=VALUES(note), updated_at=UTC_TIMESTAMP()`, [x.id, req.user.id, vote, note || null]);
+      await addEvent(x.id, req.user.id, `${req.user.name} voted to ${vote}${note ? ': ' + note : ''}`, { internal: 1 });
+      await L.audit(req, 'arc.vote', 'arc_request', x.id, { vote });
+      const votes = await votesOf(x.id);
+      const t = tally(dirs, votes);
+      if (t.approve && t.deny) {
+        await db.q('UPDATE arc_requests SET for_meeting=1 WHERE id=?', [x.id]);
+        await addEvent(x.id, req.user.id, 'The directors did not all vote the same way, so there is no unanimous consent. The board will decide this request at its next board meeting.');
+        await L.notifyRoles(req.a.id, ['board', 'manager'], `Architectural request needs a board meeting: ${x.property_address}`, `/arc/${x.id}`, 'Not unanimous. Put it on the next board meeting agenda.', null);
+        return res.json({ ok: true, result: 'meeting' });
+      }
+      if (t.approve === t.total || t.deny === t.total) {
+        const approved = t.approve === t.total;
+        const names = dirs.map((d) => d.name).join(', ');
+        const reasons = votes.map((v) => v.note).filter(Boolean).join('\n');
+        const how = `Decided by unanimous written consent of all ${t.total} director${t.total === 1 ? '' : 's'} (${names}), recorded in Our HOA Office.`;
+        const fid = await finalize(req, x, approved, reasons, { via: 'consent', votesFor: approved ? t.total : 0, votesAgainst: approved ? 0 : t.total, votesAbstain: 0, how });
+        return res.json({ ok: true, result: approved ? 'approved' : 'denied', fileId: fid });
+      }
+      await L.notifyRoles(req.a.id, ['board'], `Architectural request: ${t.approve + t.deny} of ${t.total} directors have voted`, `/arc/${x.id}`, x.property_address, req.user.id);
+      res.json({ ok: true, result: 'waiting', voted: t.approve + t.deny, total: t.total });
     }));
 
     r.post('/:id(\\d+)/withdraw', wrap(async (req, res) => {

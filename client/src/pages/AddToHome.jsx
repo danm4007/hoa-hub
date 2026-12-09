@@ -15,20 +15,20 @@ const GUIDES = {
     label: 'iPhone',
     note: 'Works in Safari. If you opened this link from an email or text, tap the link, then choose Open in Safari.',
     steps: [
-      { icon: <GlobeIcon />, title: 'Open this page in Safari', text: 'Go to the HOA Hub address in the Safari app.' },
+      { icon: <GlobeIcon />, title: 'Open this page in Safari', text: 'Go to the Our HOA Office address in the Safari app.' },
       { icon: <ShareIcon />, title: 'Tap the Share button', text: 'The square with an arrow pointing up, in the bar at the bottom of the screen.' },
       { icon: <PlusIcon />, title: 'Tap "Add to Home Screen"', text: 'Scroll down the list of options to find it.' },
-      { icon: <CheckIcon />, title: 'Tap "Add"', text: 'HOA Hub now sits on your home screen like any other app.' },
+      { icon: <CheckIcon />, title: 'Tap "Add"', text: 'Our HOA Office now sits on your home screen like any other app.' },
     ],
   },
   android: {
     label: 'Android',
     note: 'Works in Chrome. On Samsung phones, Samsung Internet has the same option in its menu.',
     steps: [
-      { icon: <GlobeIcon />, title: 'Open this page in Chrome', text: 'Go to the HOA Hub address in the Chrome app.' },
+      { icon: <GlobeIcon />, title: 'Open this page in Chrome', text: 'Go to the Our HOA Office address in the Chrome app.' },
       { icon: <DotsIcon />, title: 'Tap the menu', text: 'The three dots in the top right corner.' },
       { icon: <PlusIcon />, title: 'Tap "Install app" or "Add to Home screen"', text: 'Whichever one your phone shows.' },
-      { icon: <CheckIcon />, title: 'Tap "Install"', text: 'HOA Hub now sits on your home screen like any other app.' },
+      { icon: <CheckIcon />, title: 'Tap "Install"', text: 'Our HOA Office now sits on your home screen like any other app.' },
     ],
   },
 };
@@ -75,7 +75,7 @@ export default function AddToHome() {
       <style>{CSS}</style>
       <button type="button" className="a2h-head" aria-expanded={open} aria-controls="a2h-body" onClick={() => setOpen(!open)}>
         <span className="a2h-badge"><PhoneIcon /></span>
-        <span><b>Put HOA Hub on your phone</b><span className="s">Opens like an app. No app store, no download.</span></span>
+        <span><b>Put Our HOA Office on your phone</b><span className="s">Opens like an app. No app store, no download.</span></span>
         <svg className="a2h-chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
       </button>
       {open && (
