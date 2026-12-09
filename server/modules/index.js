@@ -15,4 +15,5 @@ module.exports = [
   require('./parking'),
   require('./records'),
   require('./arc'), // after records: it files decisions in the vault
+  require('./requests'), // after records: photos are filed in the vault
 ];
