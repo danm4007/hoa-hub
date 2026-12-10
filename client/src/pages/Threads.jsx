@@ -45,7 +45,7 @@ export function ThreadNew() {
     <Page title="New topic thread" back>
       <form className="card" onSubmit={(e) => { e.preventDefault(); a.run(async () => { const r = await api.post(`/api${base}/threads`, f); nav(`${base}/threads/${r.id}`, { replace: true }); }); }}>
         <Field label="Topic"><input className="in" required value={f.topic} onChange={(e) => setF({ ...f, topic: e.target.value })} placeholder="Gate replacement bids" /></Field>
-        <Field label="Who can see it" hint="Attorney threads are kept privileged: owners and management never see them.">
+        <Field label="Who can see it" hint="Board + attorney threads are limited to the board and the attorney: owners and management never see them. Ask your attorney what is protected by privilege.">
           <select className="in" value={f.access} onChange={(e) => setF({ ...f, access: e.target.value })}>{(data ? data.accessOptions : []).map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select>
         </Field>
         <Field label="First message"><textarea className="in" value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} /></Field>

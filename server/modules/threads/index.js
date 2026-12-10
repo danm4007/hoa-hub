@@ -7,7 +7,7 @@ const { fail, wrap, str } = L;
 const ACCESS = {
   board: { label: 'Board only', roles: ['board'] },
   board_manager: { label: 'Board + management', roles: ['board', 'manager'] },
-  board_attorney: { label: 'Board + attorney · privileged', roles: ['board', 'attorney'] },
+  board_attorney: { label: 'Board + attorney access', roles: ['board', 'attorney'] },
   all: { label: 'Board + management + attorney', roles: ['board', 'manager', 'attorney'] },
 };
 const canSee = (req, t) => req.can('threads.view') && (ACCESS[t.access] || ACCESS.board).roles.some((r) => req.m.roles.includes(r));

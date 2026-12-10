@@ -86,7 +86,7 @@ const VISIBILITY = {
 };
 const VISIBILITY_LABELS = {
   public: 'Public (also on the community website)',
-  residents: 'Everyone in the HOA', owners: 'Owners', staff: 'Board + management', board: 'Board only', privileged: 'Board + attorney (privileged)',
+  residents: 'Everyone in the HOA', owners: 'Owners', staff: 'Board + management', board: 'Board only', privileged: 'Board + attorney access',
 };
 
 function permsFor(membership, overrides) {

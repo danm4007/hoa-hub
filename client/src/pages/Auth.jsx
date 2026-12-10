@@ -16,7 +16,7 @@ function Brand({ sub }) {
 
 // Shown under every sign-in screen.
 export function Legal() {
-  return <p className="sub small" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>© 2026 Dan Marteen. Our HOA Office is licensed, not sold. All rights reserved.</p>;
+  return <p className="sub small" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>© 2026 Dan Marteen. Our HOA Office is licensed, not sold. All rights reserved. <a href="https://ourhoaoffice.com/privacy/">Privacy</a></p>;
 }
 
 export function Login() {
@@ -47,7 +47,7 @@ export function Login() {
           <button type="button" className="linkbtn" onClick={() => { setForgot(!forgot); setSent(false); a.setError(null); }}>{forgot ? 'Back to sign in' : 'Forgot password?'}</button>
         </p>
       </form>
-      <p className="sub mt" style={{ textAlign: 'center' }}>New here? Use the invitation link your board sent you.</p>
+      <p className="sub mt" style={{ textAlign: 'center' }}>New here? Use the invitation link your board sent you.<br />Didn't receive it? Ask your board or manager to resend it, or email <a href="mailto:support@ourhoaoffice.com?subject=I%20didn%27t%20receive%20my%20invitation">support@ourhoaoffice.com</a>.</p>
       <AddToHome />
       <Legal />
     </div>
