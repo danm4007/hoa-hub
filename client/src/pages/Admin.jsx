@@ -122,7 +122,7 @@ export function Settings() {
     modules: data.modules.filter((m) => m.enabled).map((m) => m.key),
     duesUrl: (data.dues && data.dues.paymentUrl) || '', duesLabel: (data.dues && data.dues.paymentLabel) || 'Pay HOA dues',
     insRequired: !!(data.insurance && data.insurance.ownersRequired), insRequirement: (data.insurance && data.insurance.requirement) || '',
-    arcDays: (data.arc && data.arc.reviewDays) || 15, creatorAccess: data.creatorAccess !== false,
+    arcDays: (data.arc && data.arc.reviewDays) || 15, arcConsent: !!(data.arc && data.arc.writtenConsent), creatorAccess: data.creatorAccess !== false,
   };
   const set = (k, v) => setF({ ...s, [k]: v });
   const save = (extra = {}) => a.run(async () => {
@@ -133,7 +133,7 @@ export function Settings() {
       projects: { ownersSeeQuotes: s.ownersSeeQuotes },
       dues: { paymentUrl: s.duesUrl.trim(), paymentLabel: s.duesLabel },
       insurance: { ownersRequired: s.insRequired, requirement: s.insRequirement },
-      arc: { reviewDays: s.arcDays }, creatorAccess: s.creatorAccess,
+      arc: { reviewDays: s.arcDays, writtenConsent: s.arcConsent }, creatorAccess: s.creatorAccess,
     });
     toast('Settings saved.'); setF(null); await reload(); h.reloadContext();
   });
@@ -182,6 +182,7 @@ export function Settings() {
       <Label>Architectural requests</Label>
       <div className="card">
         <Field label="Review time (business days)" hint="Owners are told when to expect an answer. Requests past this date show as overdue to the board and manager."><input className="in" type="number" min="1" max="60" value={s.arcDays} onChange={(e) => set('arcDays', e.target.value)} /></Field>
+        <label className="check"><input type="checkbox" checked={s.arcConsent} onChange={(e) => set('arcConsent', e.target.checked)} /><span>Allow directors to decide by unanimous written consent in the app. Leave this off unless your association's attorney has confirmed it fits your governing documents and state law. In Florida, bodies that approve architectural decisions are covered by the meeting rules, and directors may not vote by email.</span></label>
       </div>
       <Label>Creator support access</Label>
       <div className="card">
