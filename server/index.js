@@ -24,6 +24,9 @@ async function main() {
     next();
   });
 
+  // The HOA's public community website, on its own address (e.g. whitemarsh.ourhoaoffice.com).
+  app.use(require('./site')(modules));
+
   const store = new MySQLStore({ createDatabaseTable: true, clearExpired: true, expiration: 1000 * 60 * 60 * 24 * 30 }, db.pool);
   app.use(session({
     name: 'hoahub.sid', secret: config.sessionSecret, store, resave: false, saveUninitialized: false,

@@ -7,7 +7,7 @@ const { permsFor, ROLES, ROLE_LABELS, canSeeVisibility } = require('./permission
 const L = require('./lib');
 const { fail, wrap, str } = L;
 
-const ROLE_RANK = { board: 6, manager: 5, bookkeeper: 4, attorney: 3, owner: 2, tenant: 1 };
+const ROLE_RANK = { board: 6, manager: 5, bookkeeper: 4, attorney: 3, owner: 2, tenant: 1, webmaster: 0 };
 
 const DEFAULT_SETTINGS = () => ({
   invoiceRule: { thresholdCents: 100000, under: 1, over: 2 },
@@ -252,7 +252,7 @@ function buildCoreRouter(modules) {
   r.get('/home', wrap(async (req, res) => {
     const alerts = [];
     for (const m of modules) {
-      if (!req.a.enabled.includes(m.key) || !m.alerts) continue;
+      if (!req.a.enabled.includes(m.key) || !m.alerts || (m.visible && !m.visible(req))) continue;
       try { alerts.push(...(await m.alerts(req))); } catch (e) { console.error('alerts', m.key, e.message); }
     }
     const notes = await db.q('SELECT id, title, body, link, created_at FROM notifications WHERE association_id=? AND user_id=? AND read_at IS NULL ORDER BY id DESC LIMIT 30', [req.a.id, req.user.id]);
@@ -285,7 +285,7 @@ function buildCoreRouter(modules) {
     req.need('members.view');
     const members = await db.q(`SELECT m.id, m.role, m.title, m.company, m.is_admin, m.active, m.ends_on, m.created_at, u.name, u.email, u.phone, u.email_consent, u.last_login_at, un.label AS unit
       FROM memberships m JOIN users u ON u.id=m.user_id LEFT JOIN units un ON un.id=m.unit_id
-      WHERE m.association_id=? ORDER BY m.active DESC, FIELD(m.role,'board','manager','bookkeeper','attorney','owner','tenant'), u.name`, [req.a.id]);
+      WHERE m.association_id=? ORDER BY m.active DESC, FIELD(m.role,'board','manager','bookkeeper','attorney','webmaster','owner','tenant'), u.name`, [req.a.id]);
     const invites = await db.q(`SELECT i.id, i.email, i.name, i.role, i.title, i.created_at, i.expires_at, un.label AS unit FROM invites i LEFT JOIN units un ON un.id=i.unit_id
       WHERE i.association_id=? AND i.accepted_at IS NULL AND i.expires_at > UTC_TIMESTAMP() ORDER BY i.id DESC`, [req.a.id]);
     res.json({ members, invites, roles: ROLES.map((k) => ({ key: k, label: ROLE_LABELS[k] })), managementActive: members.some((m) => m.role === 'manager' && m.active) });

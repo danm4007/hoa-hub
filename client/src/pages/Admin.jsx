@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, Page, Badge, Label, Loading, ErrorBox, Field, Empty, useLoad, useAction, useHoa, useBase, useToast, useAuth, confirmAsk } from '../ui';
 import { fmtDateTimeYear, ago } from '../api';
 
-const ROLE_LEVEL = { board: 'info', manager: 'mute', bookkeeper: 'mute', attorney: 'warn', owner: 'ok', tenant: 'ok' };
-const ROLE_NAME = { board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney', owner: 'Owner', tenant: 'Tenant' };
+const ROLE_LEVEL = { board: 'info', manager: 'mute', bookkeeper: 'mute', attorney: 'warn', owner: 'ok', tenant: 'ok', webmaster: 'info' };
+const ROLE_NAME = { board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney', owner: 'Owner', tenant: 'Tenant', webmaster: 'Webmaster' };
 
 export function Members() {
   const h = useHoa(); const base = useBase(); const toast = useToast();
@@ -55,6 +55,7 @@ export function Members() {
           {['owner', 'tenant'].includes(inv.role) && <Field label="Unit" hint="Exactly as listed in HOA settings, e.g. Unit 112."><input className="in" required value={inv.unit} onChange={(e) => setInv({ ...inv, unit: e.target.value })} /></Field>}
           {['board', 'manager'].includes(inv.role) && <Field label="Title"><input className="in" value={inv.title} onChange={(e) => setInv({ ...inv, title: e.target.value })} placeholder={inv.role === 'board' ? 'Treasurer' : 'Community manager'} /></Field>}
           {['manager', 'bookkeeper', 'attorney'].includes(inv.role) && <Field label="Company / firm"><input className="in" value={inv.company} onChange={(e) => setInv({ ...inv, company: e.target.value })} /></Field>}
+          {inv.role === 'webmaster' && <div className="note mt">The webmaster can upload to public and owner folders, and post to the calendar and the community website. They can't delete documents (they ask the board), and they never see invoices, dues, threads, applications or anyone's personal details.</div>}
           {inv.role === 'board' && <label className="check"><input type="checkbox" checked={inv.isAdmin} onChange={(e) => setInv({ ...inv, isAdmin: e.target.checked })} /><span>Board admin (can invite and remove people, change settings, export everything)</span></label>}
           <div className="wrap mt"><button className="btn" disabled={a.busy}>Send invitation</button><button type="button" className="btn secondary" onClick={() => setInv(null)}>Cancel</button></div>
         </form>
@@ -266,6 +267,9 @@ const ACTION_LABELS = {
   'thread.create': 'Started a thread', 'thread.decision': 'Recorded a decision', 'thread.access': 'Changed thread access', 'thread.archive': 'Archived a thread',
   'parking.request': 'Requested a parking pass', 'parking.issue': 'Issued a parking pass', 'parking.deny': 'Denied a parking pass', 'parking.revoke': 'Revoked a parking pass',
   'records.folder.create': 'Created a folder', 'email.test': 'Sent a test email',
+  'records.removal.request': 'Asked to take a document down', 'records.removal.approve': 'Approved taking a document down', 'records.removal.deny': 'Kept a document up', 'records.folder.visibility': 'Changed who sees a folder',
+  'calendar.create': 'Added to the calendar', 'calendar.update': 'Changed a calendar item', 'calendar.remove': 'Removed a calendar item', 'calendar.date.cancel': 'Cancelled a calendar date', 'calendar.date.move': 'Moved a calendar date', 'calendar.date.restore': 'Restored a calendar date',
+  'website.settings': 'Changed the community website', 'website.photo': 'Changed the website photo', 'website.post.create': 'Posted news', 'website.post.update': 'Edited a news post', 'website.post.remove': 'Took down a news post',
   'member.reinvite': 'Sent an invitation again', 'member.signin_reminder': 'Emailed everyone the sign-in link',
   'requests.submit': 'Sent a resident report', 'requests.comment': 'Added to a resident report', 'requests.status': 'Changed a resident report status', 'requests.withdraw': 'Withdrew a resident report',
   'insurance.policy.add': 'Added an HOA insurance policy', 'insurance.policy.renew': 'Added an HOA policy renewal', 'insurance.policy.update': 'Edited an HOA insurance policy', 'insurance.policy.remove': 'Removed an HOA insurance policy',
