@@ -16,4 +16,6 @@ module.exports = [
   require('./records'),
   require('./arc'), // after records: it files decisions in the vault
   require('./requests'), // after records: photos are filed in the vault
+  require('./calendar'),
+  require('./website'), // the public community website; reads the calendar and public records
 ];

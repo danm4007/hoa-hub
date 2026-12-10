@@ -1,8 +1,8 @@
 // Who can do what. Each module declares its permissions here so access rules live
 // in one place. Associations can later override these per role (settings.permissions).
 
-const ROLES = ['owner', 'tenant', 'board', 'manager', 'bookkeeper', 'attorney'];
-const ROLE_LABELS = { owner: 'Owner', tenant: 'Tenant', board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney' };
+const ROLES = ['owner', 'tenant', 'board', 'manager', 'bookkeeper', 'attorney', 'webmaster'];
+const ROLE_LABELS = { owner: 'Owner', tenant: 'Tenant', board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney', webmaster: 'Webmaster' };
 
 const ALL = ROLES;
 const STAFF = ['board', 'manager'];
@@ -17,7 +17,8 @@ const DEFAULTS = {
   'audit.view': ['board'],
   // Records vault
   'records.view': ALL,
-  'records.upload': STAFF,
+  'records.upload': [...STAFF, 'webmaster'], // the webmaster only into public and owner folders
+  'records.request_removal': ['webmaster'], // ask the board to take a document down; a board admin approves
   'records.archive': ['board'],
   'records.export': ['board:admin'],
   'records.manage': ['board:admin'], // add year folders, organize a folder by year
@@ -62,6 +63,11 @@ const DEFAULTS = {
   // Resident reports (problems and complaints, with photos)
   'requests.submit': ['owner', 'tenant'],
   'requests.manage': STAFF, // see every report, reply, update the status
+  // Calendar (landscaping, sealcoating, pool, meetings and other schedules)
+  'calendar.view': ['owner', 'tenant', 'board', 'manager', 'webmaster'],
+  'calendar.manage': [...STAFF, 'webmaster'],
+  // Community website (public pages and news posts)
+  'website.manage': [...STAFF, 'webmaster'],
   // Projects & quotes
   'projects.view': ['owner', 'tenant', 'board', 'manager'],
   'projects.quotes': STAFF,
@@ -71,14 +77,16 @@ const DEFAULTS = {
 
 // Which file/record visibility levels each role may see.
 const VISIBILITY = {
-  residents: ['owner', 'tenant', 'board', 'manager', 'bookkeeper', 'attorney'], // everyone in the HOA
-  owners: ['owner', 'board', 'manager', 'bookkeeper', 'attorney'],
+  public: ['owner', 'tenant', 'board', 'manager', 'bookkeeper', 'attorney', 'webmaster'], // also on the community website
+  residents: ['owner', 'tenant', 'board', 'manager', 'bookkeeper', 'attorney', 'webmaster'], // everyone in the HOA
+  owners: ['owner', 'board', 'manager', 'bookkeeper', 'attorney', 'webmaster'],
   staff: ['board', 'manager'],
   board: ['board'],
   privileged: ['board', 'attorney'], // attorney-client
 };
 const VISIBILITY_LABELS = {
-  residents: 'Everyone', owners: 'Owners', staff: 'Board + management', board: 'Board only', privileged: 'Board + attorney (privileged)',
+  public: 'Public (also on the community website)',
+  residents: 'Everyone in the HOA', owners: 'Owners', staff: 'Board + management', board: 'Board only', privileged: 'Board + attorney (privileged)',
 };
 
 function permsFor(membership, overrides) {
@@ -93,8 +101,11 @@ function permsFor(membership, overrides) {
   return out;
 }
 
+// Folders the webmaster may upload into: never staff, board or attorney folders.
+const WEBMASTER_FOLDERS = ['public', 'residents', 'owners'];
+
 function canSeeVisibility(role, vis) {
   return (VISIBILITY[vis] || []).includes(role);
 }
 
-module.exports = { ROLES, ROLE_LABELS, DEFAULTS, VISIBILITY, VISIBILITY_LABELS, permsFor, canSeeVisibility };
+module.exports = { ROLES, ROLE_LABELS, DEFAULTS, VISIBILITY, VISIBILITY_LABELS, WEBMASTER_FOLDERS, permsFor, canSeeVisibility };
