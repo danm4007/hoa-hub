@@ -9,6 +9,7 @@ const modules = require('./modules');
 const core = require('./core');
 
 async function main() {
+  await require('./copydb')();
   const applied = await db.migrate(modules);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
 
