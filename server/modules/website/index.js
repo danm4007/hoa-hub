@@ -60,7 +60,7 @@ module.exports = {
       const domains = domainList(s.domains);
       res.json({
         settings: { enabled: !!s.enabled, domains, tagline: s.tagline || '', about: s.about || '', contact: s.contact || '', officeHours: s.office_hours || '', amenities: s.amenities || '',
-          location: s.location || '', board: s.board || '', committees: s.committees || '', links: s.links || '', photoFileId: s.photo_file_id || null, logoFileId: s.logo_file_id || null },
+          location: s.location || '', board: s.board || '', committees: s.committees || '', links: s.links || '', showProjects: s.show_projects !== 0, photoFileId: s.photo_file_id || null, logoFileId: s.logo_file_id || null },
         duesUrl: (req.a.settings.dues && req.a.settings.dues.paymentUrl) || '',
         siteUrl: s.enabled && domains[0] ? `https://${domains[0]}` : null,
         posts: posts.map(postOut), publicFolders: folders, audiences: Object.entries(AUDIENCES).map(([k, v]) => ({ key: k, label: v })),
@@ -73,10 +73,12 @@ module.exports = {
       const b = req.body;
       const cur = await settingsFor(req.a.id);
       let enabled = cur.enabled ? 1 : 0; let domains = cur.domains || '';
+      let showProjects = cur.show_projects === 0 ? 0 : 1;
       // A field left out of the request keeps its current text.
       const keep = (k, col, max) => (b[k] === undefined ? cur[col] || null : str(b[k], max) || null);
       if (isAdmin(req)) {
         if (b.enabled !== undefined) enabled = b.enabled ? 1 : 0;
+        if (b.showProjects !== undefined) showProjects = b.showProjects ? 1 : 0;
         if (b.domains !== undefined) {
           const list = domainList(b.domains);
           const bad = list.find((d) => !validDomain(d));
@@ -95,11 +97,11 @@ module.exports = {
         const url = (line.split('|')[1] || '').trim();
         if (!/^https:\/\/\S+$/i.test(url)) fail(400, `Useful links: write each as Name | https://address. Check "${line.slice(0, 60)}".`);
       }
-      await db.q(`INSERT INTO site_settings (association_id, enabled, domains, tagline, about, contact, office_hours, amenities, location, board, committees, links, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+      await db.q(`INSERT INTO site_settings (association_id, enabled, domains, tagline, about, contact, office_hours, amenities, location, board, committees, links, show_projects, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), domains=VALUES(domains), tagline=VALUES(tagline), about=VALUES(about), contact=VALUES(contact),
-          office_hours=VALUES(office_hours), amenities=VALUES(amenities), location=VALUES(location), board=VALUES(board), committees=VALUES(committees), links=VALUES(links), updated_by=VALUES(updated_by)`,
+          office_hours=VALUES(office_hours), amenities=VALUES(amenities), location=VALUES(location), board=VALUES(board), committees=VALUES(committees), links=VALUES(links), show_projects=VALUES(show_projects), updated_by=VALUES(updated_by)`,
       [req.a.id, enabled, domains, keep('tagline', 'tagline', 255), keep('about', 'about', 8000), keep('contact', 'contact', 4000), keep('officeHours', 'office_hours', 2000), keep('amenities', 'amenities', 4000),
-        keep('location', 'location', 4000), keep('board', 'board', 4000), keep('committees', 'committees', 4000), links, req.user.id]);
+        keep('location', 'location', 4000), keep('board', 'board', 4000), keep('committees', 'committees', 4000), links, showProjects, req.user.id]);
       forgetCache();
       await L.audit(req, 'website.settings', 'association', req.a.id, { enabled: !!enabled, domains });
       res.json({ ok: true });
