@@ -3,7 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { api, Page, Badge, Label, Loading, ErrorBox, Field, Empty, Icon, RowLink, FileLink, useLoad, useAction, useHoa, useBase, useToast, confirmAsk } from '../ui';
 import { fmtDate } from '../api';
 
-const VIS_LEVEL = { residents: 'ok', owners: 'ok', staff: 'mute', board: 'info', privileged: 'warn' };
+const VIS_LEVEL = { public: 'info', residents: 'ok', owners: 'ok', staff: 'mute', board: 'info', privileged: 'warn' };
 const size = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
 
 export function RecordsHome() {
@@ -18,11 +18,26 @@ export function RecordsHome() {
   return (
     <Page title={resident ? 'Documents' : 'Records vault'}>
       <p className="sub" style={{ marginTop: 0 }}>
-        {h.me.role === 'board' ? 'The HOA owns every file here. Nothing is ever deleted: removed files are archived.' : h.me.role === 'manager' ? 'You can upload. Only the board can archive. Nothing is deleted.' : h.me.role === 'attorney' ? 'Documents the board shares with you.' : 'Documents the HOA posts for residents.'}
+        {h.me.role === 'board' ? 'The HOA owns every file here. Nothing is ever deleted: removed files are archived.' : h.me.role === 'manager' ? 'You can upload. Only the board can archive. Nothing is deleted.' : h.me.role === 'webmaster' ? 'Upload to public and owner folders. Files in Public folders also show on the community website. To take a document down, request removal: a board admin approves it.' : h.me.role === 'attorney' ? 'Documents the board shares with you.' : 'Documents the HOA posts for residents.'}
       </p>
       <ErrorBox error={error || a.error} />
       {!data ? <Loading /> : (
         <>
+          {data.removals && data.removals.length > 0 && (
+            <div className="card mb" style={{ borderColor: '#FDE68A', background: '#FFFBEB' }}>
+              <b>{data.canDecideRemovals ? 'Removal requests waiting for you' : 'Your removal requests waiting for the board'}</b>
+              {data.removals.map((r) => (
+                <div key={r.id} className="mt">
+                  <FileLink id={r.fileId} name={r.name} /> <span className="sub small">· {r.folder}{data.canDecideRemovals ? ` · requested by ${r.requestedBy}` : ''}</span>
+                  <div className="sub small">Reason: {r.reason}</div>
+                  {data.canDecideRemovals && <div className="wrap" style={{ marginTop: 6 }}>
+                    <button className="btn" disabled={a.busy} onClick={() => confirmAsk(`Take down "${r.name}"? It is archived (kept in the records) and leaves the website and the app.`) && a.run(async () => { await api.post(`/api${base}/records/removals/${r.id}/decide`, { approve: true }); toast('Approved. The document was taken down.'); reload(); })}>Approve removal</button>
+                    <button className="btn secondary" disabled={a.busy} onClick={() => a.run(async () => { await api.post(`/api${base}/records/removals/${r.id}/decide`, { approve: false }); toast('Denied. The document stays up.'); reload(); })}>Keep it up</button>
+                  </div>}
+                </div>
+              ))}
+            </div>
+          )}
           <form className="wrap" onSubmit={search} style={{ marginBottom: 10 }}>
             <input className="in" style={{ flex: 1, minWidth: 0 }} type="search" aria-label="Search every folder and year" placeholder="Search all folders and years" value={q} onChange={(e) => { setQ(e.target.value); if (!e.target.value) setFound(null); }} />
             <button className="btn secondary">Search</button>
@@ -109,12 +124,17 @@ export function RecordsFolder() {
   const makeSub = () => a.run(async () => { await api.post(`/api${base}/records/folders/${fid}/subfolders`, { name: newSub, year: year || undefined, parent: sub || undefined }); setNewSub(null); reload(); });
   const renameSub = (c) => { const name = window.prompt('New name for this folder', c.name); if (name && name.trim() && name !== c.name) a.run(async () => { await api.post(`/api${base}/records/subfolders/${c.id}/rename`, { name }); reload(); }); };
   const removeSub = (c) => confirmAsk(`Remove the empty folder "${c.name}"?`) && a.run(async () => { await api.post(`/api${base}/records/subfolders/${c.id}/delete`, {}); reload(); });
+  const requestRemoval = (f) => { const reason = window.prompt(`Why should "${f.name}" come down? A board admin approves before it is removed.`); if (reason && reason.trim()) a.run(async () => { await api.post(`/api${base}/records/files/${f.id}/request-removal`, { reason }); toast('Sent to the board for approval. It stays up until then.'); reload(); }); };
+  const setVisibility = (v) => confirmAsk(v === 'public' ? 'Make this folder public? Its files will show on the community website for anyone to see.' : 'Change who can see this folder and its files?') && a.run(async () => { await api.post(`/api${base}/records/folders/${fid}/settings`, { visibility: v }); toast('Updated.'); reload(); });
   const moveTo = (f, subfolderId) => a.run(async () => { await api.post(`/api${base}/records/files/${f.id}/move`, { subfolderId: subfolderId || null }); setMoving(null); toast('Moved.'); reload(); });
   return (
     <Page title={sub && data.crumbs.length ? data.crumbs[data.crumbs.length - 1].name : year ? `${data.folder.name} · ${year}` : data.folder.name} back={backTo}>
       {(year || sub) && <div className="sub small"><Link to={`${base}/records/${fid}`}>{data.folder.name}</Link>{year ? <> / <Link to={q({ year })}>{year}</Link></> : null}{(data.crumbs || []).map((c) => <span key={c.id}> / <Link to={q({ year, sub: c.id })}>{c.name}</Link></span>)}</div>}
       <div className="sub">{data.folder.description}</div>
-      {h.me.role !== 'owner' && h.me.role !== 'tenant' && <div className="wrap mt"><Badge level="mute">{data.folder.visibilityLabel}</Badge>{data.folder.retention && <span className="sub small">Keep {data.folder.retention.toLowerCase()}</span>}</div>}
+      {h.me.role !== 'owner' && h.me.role !== 'tenant' && <div className="wrap mt"><Badge level={data.visibility === 'public' ? 'info' : 'mute'}>{data.folder.visibilityLabel}</Badge>{data.folder.retention && <span className="sub small">Keep {data.folder.retention.toLowerCase()}</span>}</div>}
+      {data.visibilityOptions && h.me.isAdmin && !year && !sub && (
+        <Field label="Who can see this folder"><select className="in" value={data.visibility} disabled={a.busy} onChange={(e) => setVisibility(e.target.value)}>{data.visibilityOptions.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}</select></Field>
+      )}
       <ErrorBox error={a.error} />
       {inYears ? (
         <>
@@ -165,7 +185,9 @@ export function RecordsFolder() {
                 <div className="grow">
                   <FileLink id={f.id} name={f.name} />
                   <div className="sub small">{fmtDate(f.created_at, tz)} · {size(f.size_bytes)}{f.uploaded_by ? ` · ${f.uploaded_by}` : ''}{f.archived ? ' · archived' : ''}</div>
+                  {f.removalPending && <Badge level="warn">Removal waiting for the board</Badge>}
                 </div>
+                {data.canRequestRemoval && !f.archived && !f.removalPending && <button className="linkbtn small" onClick={() => requestRemoval(f)}>Request removal</button>}
                 {data.canManage && <button className="linkbtn small" onClick={() => setMoving(moving === f.id ? null : f.id)}>Move</button>}
                 {data.canArchive && <button className="linkbtn small" onClick={() => archive(f, !f.archived)}>{f.archived ? 'Restore' : 'Archive'}</button>}
                 {data.isCreator && f.deletable && <button className="linkbtn small" style={{ color: '#B42318' }} onClick={() => destroy(f)}>Delete</button>}

@@ -15,6 +15,8 @@ import { ArcList, ArcNew, ArcDetail } from './pages/Arc';
 import { RequestsList, RequestNew, RequestDetail } from './pages/Requests';
 import Creator from './pages/Creator';
 import Invitations from './pages/Invitations';
+import { CalendarHome, CalendarItem, CalendarEdit } from './pages/Calendar';
+import Website from './pages/Website';
 import ImportFiles from './pages/ImportFiles';
 import { RecordsHome, RecordsFolder } from './pages/Records';
 import { Members, Settings, Account, Activity } from './pages/Admin';
@@ -74,10 +76,15 @@ function navFor(ctx) {
   const items = [{ to: base, label: 'Home', icon: 'home', end: true }];
   const role = ctx.me.role;
   if (['owner', 'tenant'].includes(role)) {
-    if (has('meetings')) items.push({ to: `${base}/meetings`, label: 'Meetings', icon: 'meetings' });
+    // Meetings and parking are tiles on Home; the bar keeps the everyday ones.
+    if (has('calendar')) items.push({ to: `${base}/calendar`, label: 'Calendar', icon: 'calendar' });
+    else if (has('meetings')) items.push({ to: `${base}/meetings`, label: 'Meetings', icon: 'meetings' });
     if (has('arc')) items.push({ to: `${base}/arc`, label: 'Exterior', icon: 'arc' });
-    if (has('parking')) items.push({ to: `${base}/parking`, label: 'Parking', icon: 'parking' });
     if (has('requests')) items.push({ to: `${base}/requests`, label: 'Report', icon: 'requests' });
+    else if (has('parking')) items.push({ to: `${base}/parking`, label: 'Parking', icon: 'parking' });
+  } else if (role === 'webmaster') {
+    if (has('calendar')) items.push({ to: `${base}/calendar`, label: 'Calendar', icon: 'calendar' });
+    if (has('website')) items.push({ to: `${base}/website`, label: 'Website', icon: 'website' });
   } else if (role === 'bookkeeper') {
     if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
     if (has('dues')) items.push({ to: `${base}/dues`, label: 'Dues', icon: 'dues' });
@@ -155,6 +162,13 @@ function HoaShell() {
             <Route path="requests/new" element={<RequestNew />} />
             <Route path="requests/:id" element={<RequestDetail />} />
           </>}
+          {has('calendar') && <>
+            <Route path="calendar" element={<CalendarHome />} />
+            <Route path="calendar/new" element={<CalendarEdit />} />
+            <Route path="calendar/:id" element={<CalendarItem />} />
+            <Route path="calendar/:id/edit" element={<CalendarEdit />} />
+          </>}
+          {has('website') && <Route path="website" element={<Website />} />}
           {has('records') && <>
             <Route path="records" element={<RecordsHome />} />
             <Route path="records/import" element={<ImportFiles />} />

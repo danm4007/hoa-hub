@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { api, Page, Badge, Label, Loading, ErrorBox, Field, Empty, useLoad, useAction, useHoa, useBase, useToast, confirmAsk } from '../ui';
 import { fmtDateTimeYear } from '../api';
 
-const ROLE_LEVEL = { board: 'info', manager: 'mute', bookkeeper: 'mute', attorney: 'warn', owner: 'ok', tenant: 'ok' };
-const ROLE_NAME = { board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney', owner: 'Owner', tenant: 'Tenant' };
+const ROLE_LEVEL = { board: 'info', manager: 'mute', bookkeeper: 'mute', attorney: 'warn', owner: 'ok', tenant: 'ok', webmaster: 'info' };
+const ROLE_NAME = { board: 'Board', manager: 'Management', bookkeeper: 'Bookkeeper', attorney: 'Attorney', owner: 'Owner', tenant: 'Tenant', webmaster: 'Webmaster' };
 
 // Send waiting invitations again, and email everyone with an account the sign-in link.
 export default function Invitations() {
