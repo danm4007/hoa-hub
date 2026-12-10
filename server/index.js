@@ -24,6 +24,16 @@ async function main() {
     next();
   });
 
+  // Old app addresses (and any listed in OLD_APP_HOSTS) send people to the real one, keeping the
+  // path and query so invitation, password-reset and bookmarked links still land in the right place.
+  const oldHosts = new Set(['hoa.ourhoaoffice.com', 'hoa.connect2localbusinesses.com',
+    ...String(process.env.OLD_APP_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)]);
+  app.use((req, res, next) => {
+    const host = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim().toLowerCase().replace(/:\d+$/, '');
+    if (oldHosts.has(host) || oldHosts.has(host.replace(/^www\./, ''))) return res.redirect(301, config.baseUrl + req.originalUrl);
+    next();
+  });
+
   // The HOA's public community website, on its own address (e.g. whitemarsh.ourhoaoffice.com).
   app.use(require('./site')(modules));
 
