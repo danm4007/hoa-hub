@@ -34,6 +34,9 @@ async function main() {
     next();
   });
 
+  // Leads from the sales website's contact form.
+  app.use('/leads', require('./leads')());
+
   // The HOA's public community website, on its own address (e.g. whitemarsh.ourhoaoffice.com).
   app.use(require('./site')(modules));
 
