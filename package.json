@@ -2,7 +2,9 @@
   "name": "hoa-hub",
   "version": "0.1.0",
   "private": true,
-  "description": "Our HOA Office: HOA-owned records, approvals and communication for boards, owners, management and counsel.",
+  "license": "UNLICENSED",
+  "author": "Dan Marteen",
+  "description": "Our HOA Office: board-controlled records, approvals and communication for boards, owners, management and counsel.",
   "main": "server/index.js",
   "engines": {
     "node": ">=20"

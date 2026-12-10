@@ -14,6 +14,11 @@ function Brand({ sub }) {
   );
 }
 
+// Shown under every sign-in screen.
+export function Legal() {
+  return <p className="sub small" style={{ textAlign: 'center', marginTop: 28, fontSize: 12 }}>© 2026 Dan Marteen. Our HOA Office is licensed, not sold. All rights reserved.</p>;
+}
+
 export function Login() {
   const { refresh } = useAuth();
   const [email, setEmail] = useState('');
@@ -44,6 +49,7 @@ export function Login() {
       </form>
       <p className="sub mt" style={{ textAlign: 'center' }}>New here? Use the invitation link your board sent you.</p>
       <AddToHome />
+      <Legal />
     </div>
   );
 }
