@@ -51,11 +51,32 @@ async function agenda(aid, audiences, from, to, { kind = null, limit = 500 } = {
   for (const e of events) {
     for (const o of D.occurrences(e, ex.get(e.id), from, to)) {
       out.push({ ...o, title: e.title, kind: e.kind, kindLabel: KINDS[e.kind] || 'Other', startTime: e.start_time, endTime: e.end_time,
-        areas: e.areas, notes: e.notes, audience: e.audience, repeatText: D.describeRepeat(e), projectName: e.project_name || null, fileId: e.file_id });
+        areas: e.areas, notes: e.notes, audience: e.audience, repeatText: D.describeRepeat(e), projectId: e.project_id || null, projectName: e.project_name || null, fileId: e.file_id });
     }
   }
+  if (!kind || kind === 'meeting') out.push(...(await meetingsBetween(aid, from, to)));
   out.sort((a, b) => (a.date === b.date ? String(a.startTime || '').localeCompare(String(b.startTime || '')) : a.date < b.date ? -1 : 1));
   return out.slice(0, limit);
+}
+
+// Meetings scheduled in the Meetings feature show on the calendar (and the website) by themselves:
+// owners are entitled to know when and where they are, so they count as public.
+const MEETING_LABELS = { board: 'Board meeting', committee: 'Committee meeting', annual: 'Annual owners meeting', budget: 'Budget meeting', special: 'Special owners meeting' };
+async function meetingsBetween(aid, from, to) {
+  const a = await db.one('SELECT timezone, enabled_modules FROM associations WHERE id=?', [aid]);
+  const mods = L.parseJson(a && a.enabled_modules, null);
+  if (!a || (mods && !mods.includes('meetings'))) return [];
+  const tz = a.timezone || 'America/New_York';
+  const rows = await db.q(`SELECT id, kind, title, starts_at, location, status FROM meetings WHERE association_id=? AND status IN ('scheduled','held','cancelled')
+    AND starts_at BETWEEN DATE_SUB(?, INTERVAL 1 DAY) AND DATE_ADD(?, INTERVAL 2 DAY)`, [aid, from, to]);
+  const parts = (d) => Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(d).map((x) => [x.type, x.value]));
+  return rows.map((m) => {
+    const p = parts(L.fromSql(m.starts_at));
+    const date = `${p.year}-${p.month}-${p.day}`;
+    return { eventId: null, meetingId: m.id, originalDate: date, date, endDate: null, status: m.status === 'cancelled' ? 'cancelled' : 'scheduled', note: null,
+      title: m.title, kind: 'meeting', kindLabel: MEETING_LABELS[m.kind] || 'Meeting', startTime: `${p.hour}:${p.minute}`, endTime: null,
+      areas: m.location, notes: null, audience: 'public', repeatText: null, projectName: null, fileId: null };
+  }).filter((o) => o.date >= from && o.date <= to);
 }
 
 function parseBody(req, cur = {}) {
@@ -120,7 +141,7 @@ module.exports = {
     return soon.map((o) => ({
       tag: 'Calendar', level: o.status === 'cancelled' ? 'mute' : 'info',
       text: `${o.date === t ? 'Today' : o.date === D.addDays(t, 1) ? 'Tomorrow' : D.DAYS[D.weekday(o.date)]}: ${o.title}${o.status === 'cancelled' ? ' (cancelled)' : o.status === 'moved' ? ' (moved)' : ''}${o.areas ? ` · ${o.areas}` : ''}`,
-      link: `/calendar/${o.eventId}`,
+      link: o.meetingId ? `/meetings/${o.meetingId}` : `/calendar/${o.eventId}`,
     }));
   },
 

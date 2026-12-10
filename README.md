@@ -2,6 +2,8 @@
 
 HOA-owned records, approvals and communication for boards, owners, tenants, management companies, bookkeepers and attorneys.
 
+**Copyright (c) 2026 Dan Marteen. All rights reserved.** Our HOA Office is licensed, not sold. See [LICENSE](LICENSE). Do not copy, share or resell this code.
+
 - `server/` Express API (Node 20+), MySQL/MariaDB. Migrations run automatically on start.
 - `server/modules/` one folder per feature (meetings, invoices, dues, insurance, projects, threads, parking, records). Add a folder and list it in `server/modules/index.js` to add a feature; each HOA turns features on or off in Settings.
 - `client/` React web app (installable on phones). `npm run build` outputs `client/dist`, served by the API.
