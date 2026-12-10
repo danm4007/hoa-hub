@@ -9,6 +9,8 @@ const modules = require('./modules');
 const core = require('./core');
 
 async function main() {
+  const badBase = config.checkBaseUrl();
+  if (badBase) throw new Error(badBase);
   await require('./copydb')();
   const applied = await db.migrate(modules);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
@@ -33,6 +35,9 @@ async function main() {
     if (oldHosts.has(host) || oldHosts.has(host.replace(/^www\./, ''))) return res.redirect(301, config.baseUrl + req.originalUrl);
     next();
   });
+
+  // Leads from the sales website's contact form.
+  app.use('/leads', require('./leads')());
 
   // The HOA's public community website, on its own address (e.g. whitemarsh.ourhoaoffice.com).
   app.use(require('./site')(modules));

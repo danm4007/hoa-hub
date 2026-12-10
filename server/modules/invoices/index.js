@@ -171,16 +171,33 @@ module.exports = {
       });
     }));
 
+    // Every decision locks the invoice row, so two people acting at once can't leave the status and the history
+    // disagreeing. Clicking the same action twice returns the result already recorded; a late action by someone
+    // else is refused with who handled it and when.
+    const lastEvent = (t, invId, actions) => t.one(`SELECT e.*, u.name FROM invoice_events e LEFT JOIN users u ON u.id=e.user_id
+      WHERE e.invoice_id=? AND e.action IN (?) ORDER BY e.id DESC LIMIT 1`, [invId, actions]);
+    const handled = (req, ev, what) => fail(409, `Already ${what} by ${(ev && ev.name) || 'someone else'}${ev ? ` on ${L.fmtDateTime(ev.created_at, req.a.timezone)}` : ''}.`);
+    const lockInvoice = async (t, req) => {
+      const inv = await t.one('SELECT * FROM invoices WHERE id=? AND association_id=? FOR UPDATE', [req.params.id, req.a.id]);
+      if (!inv) fail(404, 'Invoice not found.');
+      return inv;
+    };
+
     r.post('/:id(\\d+)/approve', wrap(async (req, res) => {
       req.need('invoices.approve');
       if (!mayApprove(req)) fail(403, `In this HOA, invoices are approved by the ${requiredTitles(req).join(' and the ')}.`);
       const need = requiredTitles(req);
       const result = await db.tx(async (t) => {
-        const inv = await t.one('SELECT * FROM invoices WHERE id=? AND association_id=? FOR UPDATE', [req.params.id, req.a.id]);
-        if (!inv) fail(404, 'Invoice not found.');
-        if (inv.status !== 'pending') fail(400, 'This invoice is no longer waiting for approval.');
-        const mine = await t.one("SELECT id FROM invoice_events WHERE invoice_id=? AND user_id=? AND action IN ('approve','reject')", [inv.id, req.user.id]);
-        if (mine) fail(400, 'You already acted on this invoice.');
+        const inv = await lockInvoice(t, req);
+        const mine = await t.one("SELECT action FROM invoice_events WHERE invoice_id=? AND user_id=? AND action IN ('approve','reject')", [inv.id, req.user.id]);
+        if (mine && mine.action === 'approve') {
+          // A repeated click: report what is already recorded.
+          const n = (await t.one("SELECT COUNT(*) AS n FROM invoice_events WHERE invoice_id=? AND action='approve'", [inv.id])).n;
+          return { inv, done: inv.status === 'approved' || inv.status === 'paid', n, repeat: true };
+        }
+        if (mine) fail(400, 'You already rejected this invoice.');
+        if (inv.status === 'rejected') handled(req, await lastEvent(t, inv.id, ['reject']), 'rejected');
+        if (inv.status !== 'pending') fail(409, 'This invoice is no longer waiting for approval.');
         await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'approve', str(req.body.note, 500) || null]);
         const n = (await t.one("SELECT COUNT(*) AS n FROM invoice_events WHERE invoice_id=? AND action='approve'", [inv.id])).n;
         // Named approvers (such as President and Treasurer) must each have approved, as well as the count being met.
@@ -196,44 +213,70 @@ module.exports = {
         }
         return { inv, done, n };
       });
-      await L.audit(req, 'invoice.approve', 'invoice', result.inv.id, { approvals: result.n });
-      if (result.done) await L.notifyRoles(req.a.id, MONEY_ROLES, `Approved to pay: ${result.inv.vendor}, ${L.money(result.inv.amount_cents)}`, `/invoices/${result.inv.id}`, null, req.user.id);
-      res.json({ ok: true, approved: result.done, approvals: result.n, needed: result.inv.approvals_needed });
+      if (!result.repeat) {
+        await L.audit(req, 'invoice.approve', 'invoice', result.inv.id, { approvals: result.n });
+        if (result.done) await L.notifyRoles(req.a.id, MONEY_ROLES, `Approved to pay: ${result.inv.vendor}, ${L.money(result.inv.amount_cents)}`, `/invoices/${result.inv.id}`, null, req.user.id);
+      }
+      res.json({ ok: true, approved: result.done, approvals: result.n, needed: result.inv.approvals_needed, alreadyRecorded: !!result.repeat });
     }));
 
     r.post('/:id(\\d+)/reject', wrap(async (req, res) => {
       req.need('invoices.approve');
       const note = str(req.body.note, 500, { required: true, label: 'A reason' });
-      const inv = await load(req, req.params.id);
-      if (inv.status !== 'pending') fail(400, 'This invoice is no longer waiting for approval.');
-      await db.q("UPDATE invoices SET status='rejected' WHERE id=?", [inv.id]);
-      await db.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'reject', note]);
-      await L.audit(req, 'invoice.reject', 'invoice', inv.id, { note });
-      await L.notifyRoles(req.a.id, MONEY_ROLES, `${inv.kind === 'payment' ? 'Payment request' : 'Invoice'} rejected: ${inv.vendor}`, `/invoices/${inv.id}`, note, req.user.id);
-      res.json({ ok: true });
+      const result = await db.tx(async (t) => {
+        const inv = await lockInvoice(t, req);
+        if (inv.status === 'rejected') {
+          const ev = await lastEvent(t, inv.id, ['reject']);
+          if (ev && ev.user_id === req.user.id) return { inv, repeat: true };
+          handled(req, ev, 'rejected');
+        }
+        if (inv.status !== 'pending') handled(req, await lastEvent(t, inv.id, ['approved', 'paid']), inv.status === 'paid' ? 'paid' : 'approved');
+        await t.q("UPDATE invoices SET status='rejected' WHERE id=?", [inv.id]);
+        await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'reject', note]);
+        return { inv };
+      });
+      if (!result.repeat) {
+        await L.audit(req, 'invoice.reject', 'invoice', result.inv.id, { note });
+        await L.notifyRoles(req.a.id, MONEY_ROLES, `${result.inv.kind === 'payment' ? 'Payment request' : 'Invoice'} rejected: ${result.inv.vendor}`, `/invoices/${result.inv.id}`, note, req.user.id);
+      }
+      res.json({ ok: true, alreadyRecorded: !!result.repeat });
     }));
 
     r.post('/:id(\\d+)/paid', wrap(async (req, res) => {
       req.need('invoices.pay');
-      const inv = await load(req, req.params.id);
-      if (inv.status !== 'approved') fail(400, 'Only approved invoices can be marked paid.');
       const ref = str(req.body.reference, 120, { required: true, label: 'Check or ACH number' });
-      await db.q("UPDATE invoices SET status='paid', paid_ref=?, paid_at=UTC_TIMESTAMP() WHERE id=?", [ref, inv.id]);
-      await db.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'paid', ref]);
-      await L.audit(req, 'invoice.paid', 'invoice', inv.id, { ref });
-      res.json({ ok: true });
+      const result = await db.tx(async (t) => {
+        const inv = await lockInvoice(t, req);
+        if (inv.status === 'paid') {
+          const ev = await lastEvent(t, inv.id, ['paid']);
+          if (ev && ev.user_id === req.user.id && inv.paid_ref === ref) return { inv, repeat: true };
+          handled(req, ev, `marked paid (${inv.paid_ref})`);
+        }
+        if (inv.status !== 'approved') fail(400, 'Only approved invoices can be marked paid.');
+        await t.q("UPDATE invoices SET status='paid', paid_ref=?, paid_at=UTC_TIMESTAMP() WHERE id=?", [ref, inv.id]);
+        await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'paid', ref]);
+        return { inv };
+      });
+      if (!result.repeat) await L.audit(req, 'invoice.paid', 'invoice', result.inv.id, { ref });
+      res.json({ ok: true, alreadyRecorded: !!result.repeat });
     }));
 
     // The bookkeeper records that an approved item is entered in the accounting books.
     r.post('/:id(\\d+)/posted', wrap(async (req, res) => {
       req.need('invoices.post');
-      const inv = await load(req, req.params.id);
-      if (!['approved', 'paid'].includes(inv.status)) fail(400, 'Only approved or paid items can be entered in the books.');
-      if (inv.posted_at) fail(400, 'This is already marked entered in the books.');
-      await db.q('UPDATE invoices SET posted_at=UTC_TIMESTAMP(), posted_by=? WHERE id=?', [req.user.id, inv.id]);
-      await db.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'posted', str(req.body.note, 500) || null]);
-      await L.audit(req, 'invoice.posted', 'invoice', inv.id);
-      res.json({ ok: true });
+      const result = await db.tx(async (t) => {
+        const inv = await lockInvoice(t, req);
+        if (inv.posted_at) {
+          if (inv.posted_by === req.user.id) return { inv, repeat: true };
+          handled(req, await lastEvent(t, inv.id, ['posted']), 'entered in the books');
+        }
+        if (!['approved', 'paid'].includes(inv.status)) fail(400, 'Only approved or paid items can be entered in the books.');
+        await t.q('UPDATE invoices SET posted_at=UTC_TIMESTAMP(), posted_by=? WHERE id=?', [req.user.id, inv.id]);
+        await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'posted', str(req.body.note, 500) || null]);
+        return { inv };
+      });
+      if (!result.repeat) await L.audit(req, 'invoice.posted', 'invoice', result.inv.id);
+      res.json({ ok: true, alreadyRecorded: !!result.repeat });
     }));
 
     // Who must approve: a list of director titles, for example President and Treasurer. Empty means any directors under the count rule.

@@ -70,11 +70,11 @@ function mailer() {
   }
   return transport;
 }
-async function sendEmail(assocId, to, subject, text) {
+async function sendEmail(assocId, to, subject, text, opts = {}) {
   const t = mailer();
   let status = 'logged', error = null;
   if (t) {
-    try { await t.sendMail({ from: config.smtp.from.includes('<') ? config.smtp.from : `${config.appName} <${config.smtp.from}>`, to, subject, text }); status = 'sent'; }
+    try { await t.sendMail({ from: config.smtp.from.includes('<') ? config.smtp.from : `${config.appName} <${config.smtp.from}>`, to, subject, text, ...(opts.replyTo ? { replyTo: opts.replyTo } : {}) }); status = 'sent'; }
     catch (e) { status = 'failed'; error = e.message; }
   } else if (!config.isProd) {
     console.log(`[email logged] to=${to} subject=${subject}`);

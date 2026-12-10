@@ -16,7 +16,9 @@ const DEFAULT_SETTINGS = () => ({
   meetings: { boardNoticeHours: 48, ownerNoticeDays: 14 },
   dues: { paymentUrl: '', paymentLabel: 'Pay HOA dues', reportEveryDays: 31 },
   insurance: { ownersRequired: false, requirement: '' },
-  arc: { reviewDays: 15 },
+  // In-app unanimous written consent for architectural decisions is off unless the board turns it on
+  // (after its attorney confirms it fits the HOA's documents and state law). Decisions are otherwise made at meetings.
+  arc: { reviewDays: 15, writtenConsent: false },
   creatorAccess: true, // the app's creator can sign in to help set up and fix this HOA; the board can turn this off
 });
 
@@ -348,7 +350,9 @@ function buildCoreRouter(modules) {
     fs.createReadStream(p).pipe(res);
   }));
 
-  // Full export: every record and every file, as a zip the HOA keeps.
+  // Full export: every record and every file, as a zip the HOA keeps. Every file is checked against storage
+  // first, and the zip says plainly whether it is complete: a manifest lists what was expected, included and
+  // missing, so a board relying on it as a handover copy knows exactly what it holds.
   r.get('/export', wrap(async (req, res) => {
     req.need('records.export');
     const { ZipArchive } = require('archiver');
@@ -357,25 +361,61 @@ function buildCoreRouter(modules) {
     const data = {
       exported_at: new Date().toISOString(),
       association: { ...req.a, settings: undefined, enabled_modules: undefined },
+      association_settings: req.a.settings,
+      enabled_modules: req.a.enabled,
       units: await db.q('SELECT * FROM units WHERE association_id=?', [aid]),
       members: await db.q(`SELECT m.*, u.name, u.email, u.phone FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.association_id=?`, [aid]),
       files: await db.q('SELECT * FROM files WHERE association_id=?', [aid]),
       audit_log: await db.q('SELECT * FROM audit_log WHERE association_id=? ORDER BY id', [aid]),
     };
     for (const m of modules) if (m.exportData) Object.assign(data, await m.exportData(aid));
-    await L.audit(req, 'export', 'association', aid);
+    const safe = (n) => String(n || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
+    const included = [], missing = [];
+    for (const f of data.files) {
+      let p = null;
+      try { p = L.filePath(f); } catch { p = null; }
+      const entry = { id: f.id, name: f.name, zipPath: `files/${f.id}-${safe(f.name)}`, module: f.module, folderId: f.folder_id, year: f.year, bytes: f.size_bytes };
+      if (p && fs.existsSync(p)) included.push({ ...entry, path: p }); else missing.push(entry);
+    }
+    const complete = missing.length === 0;
     const stamp = new Date().toISOString().slice(0, 10);
+    const manifest = {
+      association: req.a.name, exported_at: data.exported_at, complete,
+      files: { expected: data.files.length, included: included.length, missing: missing.length },
+      missing_files: missing.map(({ id, name, module, folderId, year }) => ({ id, name, module, folderId, year })),
+      records: Object.fromEntries(Object.entries(data).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, v.length])),
+      kind: 'records export',
+    };
+    await L.audit(req, 'export', 'association', aid, { complete, filesExpected: data.files.length, filesMissing: missing.length });
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename="${req.a.slug}-export-${stamp}.zip"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${req.a.slug}-export-${stamp}${complete ? '' : '-INCOMPLETE'}.zip"`);
+    res.setHeader('X-Export-Complete', complete ? 'yes' : 'no');
+    res.setHeader('X-Export-Files', `${included.length}/${data.files.length}`);
     const zip = new ZipArchive({ zlib: { level: 6 } });
     zip.on('error', (e) => { console.error(e); res.end(); });
     zip.pipe(res);
     zip.append(JSON.stringify(data, null, 2), { name: 'data.json' });
-    zip.append(`Export of ${req.a.name} from ${config.appName}, ${stamp}.\ndata.json holds every record; files/ holds every uploaded document, named <id>-<original name>.\n`, { name: 'README.txt' });
-    for (const f of data.files) {
-      const p = L.filePath(f);
-      if (fs.existsSync(p)) zip.file(p, { name: `files/${f.id}-${f.name.replace(/[\\/:*?"<>|]/g, '_')}` });
+    zip.append(JSON.stringify(manifest, null, 2), { name: 'manifest.json' });
+    const readme = [
+      `Records export of ${req.a.name} from ${config.appName}, ${stamp}.`,
+      '',
+      complete
+        ? `COMPLETE: all ${data.files.length} uploaded documents are included.`
+        : `INCOMPLETE: ${missing.length} of ${data.files.length} uploaded documents could not be found in storage and are NOT included. They are listed in MISSING-FILES.txt and manifest.json.`,
+      '',
+      'data.json holds every record, the association settings and the enabled modules.',
+      'files/ holds every included document, named <id>-<original name>.',
+      'manifest.json lists how many records and files were expected, included and missing.',
+      '',
+      'This is a records export for the association to keep and hand over. It is not a backup that restores',
+      'the app automatically: sign-in passwords are not included, and moving to a new installation needs setup.',
+    ].join('\n');
+    zip.append(readme + '\n', { name: 'README.txt' });
+    if (!complete) {
+      zip.append(['These documents are listed in the records but their files were not found in storage:', '',
+        ...missing.map((m) => `#${m.id}  ${m.name}${m.year ? `  (${m.year})` : ''}${m.module ? `  [${m.module}]` : ''}`)].join('\n') + '\n', { name: 'MISSING-FILES.txt' });
     }
+    for (const f of included) zip.file(f.path, { name: f.zipPath });
     await zip.finalize();
   }));
 
@@ -428,7 +468,7 @@ function buildCoreRouter(modules) {
       s.dues = { ...s.dues, paymentUrl: url, paymentLabel: str(b.dues.paymentLabel, 60) || 'Pay HOA dues' };
     }
     if (b.insurance) s.insurance = { ...s.insurance, ownersRequired: !!b.insurance.ownersRequired, requirement: str(b.insurance.requirement, 1000) };
-    if (b.arc) s.arc = { ...s.arc, reviewDays: Math.max(1, Math.min(60, Math.round(Number(b.arc.reviewDays) || 15))) };
+    if (b.arc) s.arc = { ...s.arc, reviewDays: Math.max(1, Math.min(60, Math.round(Number(b.arc.reviewDays) || 15))), ...(typeof b.arc.writtenConsent === 'boolean' ? { writtenConsent: b.arc.writtenConsent } : {}) };
     if (b.creatorAccess !== undefined && !!b.creatorAccess !== (s.creatorAccess !== false)) {
       s.creatorAccess = !!b.creatorAccess;
       await L.audit(req, s.creatorAccess ? 'creator.access.on' : 'creator.access.off', 'association', req.a.id);
