@@ -59,7 +59,9 @@ module.exports = {
         FROM record_folders f WHERE f.association_id=? AND f.visibility='public' ORDER BY f.sort, f.name`, [req.a.id]);
       const domains = domainList(s.domains);
       res.json({
-        settings: { enabled: !!s.enabled, domains, tagline: s.tagline || '', about: s.about || '', contact: s.contact || '', officeHours: s.office_hours || '', amenities: s.amenities || '', photoFileId: s.photo_file_id || null },
+        settings: { enabled: !!s.enabled, domains, tagline: s.tagline || '', about: s.about || '', contact: s.contact || '', officeHours: s.office_hours || '', amenities: s.amenities || '',
+          location: s.location || '', board: s.board || '', committees: s.committees || '', links: s.links || '', photoFileId: s.photo_file_id || null, logoFileId: s.logo_file_id || null },
+        duesUrl: (req.a.settings.dues && req.a.settings.dues.paymentUrl) || '',
         siteUrl: s.enabled && domains[0] ? `https://${domains[0]}` : null,
         posts: posts.map(postOut), publicFolders: folders, audiences: Object.entries(AUDIENCES).map(([k, v]) => ({ key: k, label: v })),
         canEditDomains: isAdmin(req),
@@ -88,24 +90,34 @@ module.exports = {
           domains = list.join(', ');
         }
       }
-      await db.q(`INSERT INTO site_settings (association_id, enabled, domains, tagline, about, contact, office_hours, amenities, updated_by) VALUES (?,?,?,?,?,?,?,?,?)
+      const links = keep('links', 'links', 4000);
+      for (const line of String(links || '').split('\n').filter((x) => x.trim())) {
+        const url = (line.split('|')[1] || '').trim();
+        if (!/^https:\/\/\S+$/i.test(url)) fail(400, `Useful links: write each as Name | https://address. Check "${line.slice(0, 60)}".`);
+      }
+      await db.q(`INSERT INTO site_settings (association_id, enabled, domains, tagline, about, contact, office_hours, amenities, location, board, committees, links, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON DUPLICATE KEY UPDATE enabled=VALUES(enabled), domains=VALUES(domains), tagline=VALUES(tagline), about=VALUES(about), contact=VALUES(contact),
-          office_hours=VALUES(office_hours), amenities=VALUES(amenities), updated_by=VALUES(updated_by)`,
-      [req.a.id, enabled, domains, keep('tagline', 'tagline', 255), keep('about', 'about', 8000), keep('contact', 'contact', 4000), keep('officeHours', 'office_hours', 2000), keep('amenities', 'amenities', 4000), req.user.id]);
+          office_hours=VALUES(office_hours), amenities=VALUES(amenities), location=VALUES(location), board=VALUES(board), committees=VALUES(committees), links=VALUES(links), updated_by=VALUES(updated_by)`,
+      [req.a.id, enabled, domains, keep('tagline', 'tagline', 255), keep('about', 'about', 8000), keep('contact', 'contact', 4000), keep('officeHours', 'office_hours', 2000), keep('amenities', 'amenities', 4000),
+        keep('location', 'location', 4000), keep('board', 'board', 4000), keep('committees', 'committees', 4000), links, req.user.id]);
       forgetCache();
       await L.audit(req, 'website.settings', 'association', req.a.id, { enabled: !!enabled, domains });
       res.json({ ok: true });
     }));
 
-    r.post('/photo', L.upload.single('file'), wrap(async (req, res) => {
-      req.need('website.manage');
-      if (!req.file || !/^image\//.test(req.file.mimetype || '')) fail(400, 'Choose a photo.');
-      const id = await L.saveFile(req, req.file, { module: 'website', visibility: 'public' });
-      await db.q(`INSERT INTO site_settings (association_id, photo_file_id, updated_by) VALUES (?,?,?)
-        ON DUPLICATE KEY UPDATE photo_file_id=VALUES(photo_file_id), updated_by=VALUES(updated_by)`, [req.a.id, id, req.user.id]);
-      await L.audit(req, 'website.photo', 'file', id, {});
-      res.json({ ok: true, id });
-    }));
+    // The top photo and the logo. Both are public.
+    for (const [path, col, label] of [['/photo', 'photo_file_id', 'photo'], ['/logo', 'logo_file_id', 'logo']]) {
+      r.post(path, L.upload.single('file'), wrap(async (req, res) => {
+        req.need('website.manage');
+        if (!req.file || !/^image\/(png|jpe?g|webp|gif)$/.test(req.file.mimetype || '')) fail(400, `Choose a ${label} image (JPG, PNG or WebP).`);
+        const id = await L.saveFile(req, req.file, { module: 'website', visibility: 'public' });
+        await db.q(`INSERT INTO site_settings (association_id, ${col}, updated_by) VALUES (?,?,?)
+          ON DUPLICATE KEY UPDATE ${col}=VALUES(${col}), updated_by=VALUES(updated_by)`, [req.a.id, id, req.user.id]);
+        forgetCache();
+        await L.audit(req, `website.${label}`, 'file', id, {});
+        res.json({ ok: true, id });
+      }));
+    }
 
     r.post('/posts', wrap(async (req, res) => {
       req.need('website.manage');
