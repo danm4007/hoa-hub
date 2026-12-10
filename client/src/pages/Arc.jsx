@@ -15,7 +15,7 @@ export function ArcList() {
   const shown = data.requests.filter((r) => (filter === 'all' ? true : filter === 'open' ? open(r) : !open(r)));
   return (
     <Page title="Architectural requests">
-      <p className="sub" style={{ marginTop: 0 }}>{data.staff ? 'Applications from owners to change the outside of their homes. The board decides each one at a board meeting or by unanimous consent of every director. Decisions are filed in the records vault by year.' : `Apply before changing the outside of your home. Work cannot begin until you receive approval in writing. Reviews take up to ${data.reviewDays} business days.`}</p>
+      <p className="sub" style={{ marginTop: 0 }}>{data.staff ? 'Applications from owners to change the outside of their homes. The board decides each one at a board meeting and records the vote here. Decisions are filed in the records vault by year.' : `Apply before changing the outside of your home. Work cannot begin until you receive approval in writing. Reviews take up to ${data.reviewDays} business days.`}</p>
       {data.noUnit && <div className="note">Your account isn't linked to a home yet. Ask the board.</div>}
       {data.canSubmit && <Link className="btn block mb" to={`${base}/arc/new`}>New application</Link>}
       <div className="wrap mb">
@@ -125,7 +125,7 @@ export function ArcDetail() {
   const [files, setFiles] = useState([]);
   const [note, setNote] = useState('');
   const [voteNote, setVoteNote] = useState('');
-  const [mtg, setMtg] = useState({ meetingId: '', meetingDate: '', votesFor: '', votesAgainst: '', votesAbstain: '' });
+  const [mtg, setMtg] = useState({ meetingId: '', meetingDate: '', votesFor: '', votesAgainst: '', votesAbstain: '', quorumPresent: false });
   const a = useAction();
   if (error) return <Page title="Application" back={`${base}/arc`}><ErrorBox error={error} /></Page>;
   if (!data) return <Page title="Application" back={`${base}/arc`}><Loading /></Page>;
@@ -148,6 +148,8 @@ export function ArcDetail() {
   const record = (decision) => {
     if (!mtg.meetingId && !mtg.meetingDate) return a.setError(new Error('Choose the board meeting, or enter the date it was held.'));
     if (mtg.votesFor === '' || mtg.votesAgainst === '') return a.setError(new Error('Enter how many directors voted for and against.'));
+    if (Number(mtg.votesFor) + Number(mtg.votesAgainst) < 1) return a.setError(new Error('Record how the directors voted. At least one director must have voted for or against.'));
+    if (!mtg.quorumPresent) return a.setError(new Error('Confirm that a quorum of the board was present.'));
     if (decision === 'denied' && !note.trim()) return a.setError(new Error('Write the reason for denying. The owner will see it.'));
     if (!confirmAsk(decision === 'approved' ? 'Record that the board approved this at the meeting? The approval letter is filed and the owner is notified.' : 'Record that the board denied this at the meeting? The denial letter is filed and the owner is notified.')) return;
     a.run(async () => { await api.post(`/api${base}/arc/${id}/decision`, { decision, note, ...mtg }); toast('Decision recorded. Letter filed in the records.'); setNote(''); reload(); });
@@ -209,10 +211,10 @@ export function ArcDetail() {
         <>
           <Label>Board decision</Label>
           <div className="card">
-            <div className="sub small">Architectural requests are approved or denied only by the full board: at a board meeting, or by unanimous consent of every director here in the app.</div>
-            {r.forMeeting && <div className="note mt">The directors did not all vote the same way. Put this on the next board meeting agenda and record the decision below after the meeting.</div>}
-            {!r.forMeeting && board.conflictDirector && <div className="note mt">A director applied for this home, so unanimous consent isn't possible. Decide it at a board meeting.</div>}
-            {!r.forMeeting && !board.conflictDirector && (
+            <div className="sub small">{board.writtenConsent ? 'Architectural requests are approved or denied only by the full board: at a board meeting, or by unanimous consent of every director here in the app.' : 'Architectural requests are decided by the board at a properly noticed board meeting. Put this on the agenda, then record the vote below after the meeting.'}</div>
+            {board.writtenConsent && r.forMeeting && <div className="note mt">The directors did not all vote the same way. Put this on the next board meeting agenda and record the decision below after the meeting.</div>}
+            {board.writtenConsent && !r.forMeeting && board.conflictDirector && <div className="note mt">A director applied for this home, so unanimous consent isn't possible. Decide it at a board meeting.</div>}
+            {board.writtenConsent && !r.forMeeting && !board.conflictDirector && (
               <>
                 <div className="between mt"><b>Unanimous consent</b><span className="sub small">{board.approve} approve · {board.deny} deny · {board.total - board.approve - board.deny} waiting</span></div>
                 <div className="stack mt" style={{ gap: 4 }}>
@@ -248,6 +250,7 @@ export function ArcDetail() {
                 <Field label="Against"><input className="in" type="number" min="0" style={{ width: 90 }} value={mtg.votesAgainst} onChange={(e) => setMtg({ ...mtg, votesAgainst: e.target.value })} /></Field>
                 <Field label="Abstained"><input className="in" type="number" min="0" style={{ width: 90 }} value={mtg.votesAbstain} onChange={(e) => setMtg({ ...mtg, votesAbstain: e.target.value })} /></Field>
               </div>
+              <label className="check"><input type="checkbox" checked={mtg.quorumPresent} onChange={(e) => setMtg({ ...mtg, quorumPresent: e.target.checked })} /><span>A quorum of the board was present when this vote was taken.</span></label>
               <Field label="Conditions or reason" hint="Optional for approval (for example, setbacks or colors). Required for denial: the owner sees it in the letter."><textarea className="in" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
               <div className="wrap mt"><button className="btn" disabled={a.busy} onClick={() => record('approved')}>Board approved</button><button className="btn danger" disabled={a.busy} onClick={() => record('denied')}>Board denied</button></div>
             </div>
