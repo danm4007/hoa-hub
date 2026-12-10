@@ -11,13 +11,22 @@ HOA-owned records, approvals and communication for boards, owners, tenants, mana
 ## Environment variables
 `DB_HOST DB_PORT DB_NAME DB_USER DB_PASSWORD SESSION_SECRET BASE_URL UPLOAD_DIR CRON_SECRET NODE_ENV=production`
 Email (optional until set): `SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS SMTP_FROM`.
+In production `BASE_URL` must be the app's public https address (for example `https://app.ourhoaoffice.com`). Invitation and password-reset links are built from it, so the app refuses to start without a valid one.
+Sales-site leads: `LEADS_TO` (default danmarteen@gmail.com), `LEADS_ORIGINS` (extra allowed origins). Old app addresses to redirect: `OLD_APP_HOSTS`.
+
+## New HOA installation checklist
+1. `BASE_URL` is the HOA's public https address and the sign-in page loads there.
+2. SMTP settings are set; send one real invitation and confirm it arrives and its link opens the app.
+3. Request one password reset and confirm the email arrives and the link works.
+4. Download Settings > Export and confirm README.txt says COMPLETE.
+5. Architectural decisions: leave in-app written consent off unless the association's attorney approves it.
 
 ## First run
 Open the site: it shows a one-time setup page that creates the HOA and its first board admin.
 
 ## Architectural requests, year folders, archive and the creator login
 
-- **Architectural requests** (`arc` module): owners apply using the same questions as a paper ACC form; the manager and board review and ask for more information. Only the full board decides: at a board meeting (the vote is recorded) or by unanimous consent of every director in the app; a split vote sends it to the next meeting. A PDF decision letter stating how the board decided is filed in Records > Architectural applications under the year. A director cannot vote on an application for their own home. Review time (business days) is a setting.
+- **Architectural requests** (`arc` module): owners apply using the same questions as a paper ACC form; the manager and board review and ask for more information. Only the full board decides, at a board meeting: the vote is recorded, at least one director must vote for or against, and a director confirms a quorum was present. Unanimous written consent in the app is off by default; a board admin can turn it on in Settings (after the HOA's attorney confirms it applies), and then a split vote sends it to the next meeting. A PDF decision letter stating how the board decided is filed in Records > Architectural applications under the year. A director cannot vote on an application for their own home. Review time (business days) is a setting.
 - **Resident reports** (`requests` module): owners and tenants report a problem or complaint from their phone, with photos taken on the spot or chosen from the camera roll (shrunk before upload). It goes to the property manager and the board by email and in the app, or to the board alone when there is no active manager. Staff reply, add internal notes, mark it being handled, and resolve or close it with a note the resident sees. Only the resident who sent it and the board and manager can see a report. Photos are filed in Records > Resident reports under the year.
 - **Year folders**: Meeting notices & minutes, Budgets & financials, Vendor contracts & quotes and Architectural applications are organized by year, newest first. Board admins can add earlier years; search covers every folder and year.
 - **Archive vs delete**: board admins archive and restore threads, messages and files (hidden, kept, logged). Only the creator can delete permanently.

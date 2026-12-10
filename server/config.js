@@ -12,7 +12,7 @@ if (fs.existsSync(envFile)) {
 }
 
 const env = process.env;
-module.exports = {
+const cfg = module.exports = {
   port: Number(env.PORT || 3000),
   appName: env.APP_NAME || 'Our HOA Office',
   baseUrl: (env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''),
@@ -39,4 +39,16 @@ module.exports = {
     pass: env.SMTP_PASS || '',
     from: env.SMTP_FROM || env.SMTP_USER || '',
   },
+};
+
+// Invitation and password-reset emails build their links from BASE_URL. In production it must be the app's
+// public https address, or those links would point somewhere owners can't reach.
+cfg.checkBaseUrl = function checkBaseUrl(url = cfg.baseUrl, isProd = cfg.isProd) {
+  if (!isProd) return null;
+  let u = null;
+  try { u = new URL(url); } catch { u = null; }
+  if (!u || u.protocol !== 'https:' || /^(localhost|127\.|0\.0\.0\.0|\[?::1\]?$)/i.test(u.hostname) || !u.hostname.includes('.')) {
+    return `BASE_URL must be the app's public https address (for example https://app.ourhoaoffice.com). It is "${env.BASE_URL || '(not set)'}". Invitation and password-reset links would not work, so the app will not start.`;
+  }
+  return null;
 };
