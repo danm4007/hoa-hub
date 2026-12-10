@@ -29,7 +29,7 @@ export default function Website() {
           <div className="between"><b>Live at</b><Badge level="ok">On</Badge></div>
           <a href={data.siteUrl} target="_blank" rel="noreferrer" style={{ wordBreak: 'break-all' }}>{data.siteUrl}</a>
         </> : <div className="sub">The website is not switched on yet.{data.canEditDomains ? ' Add its address below and turn it on.' : ' A board admin turns it on.'}</div>}
-        <div className="sub small mt">It shows your intro and contacts, news marked public, <Link to={`${base}/calendar`}>calendar</Link> items marked public, and the documents in public folders{data.publicFolders.length ? `: ${data.publicFolders.map((f) => `${f.name} (${f.files})`).join(', ')}` : ''}. Minutes, financials and governing documents stay in the owner sign-in area.</div>
+        <div className="sub small mt">It updates by itself from the app: news marked public, <Link to={`${base}/calendar`}>calendar</Link> items marked public, meetings scheduled in Meetings, {cur.showProjects ? 'current projects, ' : ''}and the documents in public folders{data.publicFolders.length ? `: ${data.publicFolders.map((f) => `${f.name} (${f.files})`).join(', ')}` : ''}. Minutes, financials and governing documents stay in the owner sign-in area.</div>
       </div>
       <ErrorBox error={a.error} />
 
@@ -75,6 +75,7 @@ export default function Website() {
         {data.canEditDomains && <>
           <Field label="Website address" hint="For example whitemarsh.ourhoaoffice.com. Add the HOA's own domain too, separated by a comma, once it points here."><input className="in" value={v.domains} onChange={(e) => set('domains', e.target.value)} placeholder="whitemarsh.ourhoaoffice.com" /></Field>
           <label className="check"><input type="checkbox" checked={!!v.enabled} onChange={(e) => set('enabled', e.target.checked)} /><span>The website is on</span></label>
+          <label className="check"><input type="checkbox" checked={!!v.showProjects} onChange={(e) => set('showProjects', e.target.checked)} /><span>Show current projects on the website (name, description and status from Projects; never quotes or costs)</span></label>
         </>}
         <button className="btn block mt" disabled={a.busy}>Save website content</button>
       </form>
