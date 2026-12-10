@@ -61,8 +61,9 @@ function summary(x, tz) {
 }
 
 // ---- Board approval rule ----
-// An application is decided only by the whole board: at a board meeting (the vote is recorded), or by unanimous
-// written consent, where every director votes the same way in the app. One different vote sends it to a meeting.
+// An application is decided by the board at a board meeting, where the vote is recorded and a quorum is confirmed.
+// If the HOA turns it on (settings.arc.writtenConsent, after its attorney confirms it applies), the board can also
+// decide by unanimous written consent: every director votes the same way in the app. One different vote sends it to a meeting.
 const ymdOf = (v) => (v ? (v instanceof Date ? v.toISOString() : String(v)).slice(0, 10) : null);
 const conflicted = (x, d) => d.user_id === x.requested_by || (x.unit_id && d.unit_id === x.unit_id);
 // The current directors: active board members whose term has not ended.
@@ -75,8 +76,9 @@ async function directors(req) {
 const votesOf = (id) => db.q('SELECT * FROM arc_votes WHERE request_id=? ORDER BY id', [id]);
 // Unanimous consent needs every director to vote. A director applying for their own home cannot vote on it,
 // so their application has to go to a board meeting.
-function consentAllowed(x, dirs) {
-  return dirs.length > 0 && !dirs.some((d) => conflicted(x, d)) && !x.for_meeting;
+const consentOn = (req) => !!(req.a.settings.arc && req.a.settings.arc.writtenConsent);
+function consentAllowed(req, x, dirs) {
+  return consentOn(req) && dirs.length > 0 && !dirs.some((d) => conflicted(x, d)) && !x.for_meeting;
 }
 const tally = (dirs, votes) => {
   const by = new Map(votes.map((v) => [v.user_id, v]));
@@ -177,12 +179,13 @@ module.exports = {
       const waiting = rows.filter((x) => x.status === 'submitted');
       const late = rows.filter((x) => x.due_on && String(x.due_on).slice(0, 10) < today(req.a.timezone));
       const meeting = waiting.filter((x) => x.for_meeting);
-      const review = waiting.filter((x) => !x.for_meeting);
+      const review = consentOn(req) ? waiting.filter((x) => !x.for_meeting) : [];
+      if (!consentOn(req)) meeting.push(...waiting.filter((x) => !x.for_meeting));
       if (req.can('arc.decide') && review.length) {
         // Directors: the requests still waiting for this director's consent vote.
         const dirs = await directors(req);
         const voted = new Set((await db.q(`SELECT request_id FROM arc_votes WHERE user_id=? AND request_id IN (${review.map(() => '?').join(',')})`, [req.user.id, ...review.map((x) => x.id)])).map((v) => v.request_id));
-        const mine = review.filter((x) => !voted.has(x.id) && consentAllowed(x, dirs) && dirs.some((d) => d.user_id === req.user.id));
+        const mine = review.filter((x) => !voted.has(x.id) && consentAllowed(req, x, dirs) && dirs.some((d) => d.user_id === req.user.id));
         if (mine.length) out.push({ tag: 'Architectural', level: late.length ? 'bad' : 'warn', text: `${mine.length} architectural request${mine.length > 1 ? 's need' : ' needs'} your vote${late.length ? `, ${late.length} past the review date` : ''}`, link: '/arc' });
       } else if (review.length) {
         out.push({ tag: 'Architectural', level: late.length ? 'bad' : 'warn', text: `${review.length} architectural request${review.length > 1 ? 's' : ''} to review${late.length ? `, ${late.length} past the review date` : ''}`, link: '/arc' });
@@ -261,7 +264,8 @@ module.exports = {
         const meetings = director && open ? await db.q(`SELECT id, title, starts_at FROM meetings WHERE association_id=? AND kind='board' AND starts_at <= UTC_TIMESTAMP() + INTERVAL 1 DAY
             ORDER BY starts_at DESC LIMIT 12`, [req.a.id]) : [];
         board = {
-          consentAllowed: open && consentAllowed(x, dirs),
+          consentAllowed: open && consentAllowed(req, x, dirs),
+          writtenConsent: consentOn(req),
           conflictDirector: dirs.some((d) => conflicted(x, d)),
           directors: dirs.map((d) => { const v = by.get(d.user_id); return { name: d.name, title: d.title, me: d.user_id === req.user.id, conflict: conflicted(x, d), vote: v ? v.vote : null, note: v ? v.note : null, at: v ? L.iso(v.updated_at || v.created_at) : null }; }),
           approve: t.approve, deny: t.deny, total: t.total,
@@ -335,16 +339,18 @@ module.exports = {
       }
       const meetingDate = meeting ? new Intl.DateTimeFormat('en-CA', { timeZone: req.a.timezone || 'America/New_York' }).format(L.fromSql(meeting.starts_at)) : String(req.body.meetingDate || '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(meetingDate)) fail(400, 'Choose the board meeting, or enter the date it was held.');
+      if (!(req.body.quorumPresent === true || req.body.quorumPresent === 'true')) fail(400, 'Confirm that a quorum of the board was present at the meeting.');
       if (meetingDate > today(req.a.timezone)) fail(400, 'Record the decision after the meeting is held.');
       const n = (v) => (v === undefined || v === null || v === '' ? NaN : Number(v));
       const votesFor = n(req.body.votesFor); const votesAgainst = n(req.body.votesAgainst); const votesAbstain = req.body.votesAbstain === undefined || req.body.votesAbstain === '' ? 0 : n(req.body.votesAbstain);
       if (![votesFor, votesAgainst, votesAbstain].every((v) => Number.isInteger(v) && v >= 0)) fail(400, 'Enter the number of directors who voted for, against, and abstained.');
       const dirs = await directors(req);
       if (votesFor + votesAgainst + votesAbstain > dirs.length) fail(400, `The board has ${dirs.length} director${dirs.length === 1 ? '' : 's'}. The votes add up to more than that.`);
+      if (votesFor + votesAgainst < 1) fail(400, 'Record how the directors voted. At least one director must have voted for or against.');
       if (approved && votesFor <= votesAgainst) fail(400, 'An approval needs more directors voting for it than against it.');
       if (!approved && votesFor > votesAgainst) fail(400, 'More directors voted for it than against it, so the motion passed. Record it as approved.');
       const when = L.fmtDate(new Date(meetingDate + 'T12:00:00Z'), 'UTC');
-      const how = `Decided at the board meeting held ${when}${meeting ? ` (${meeting.title})` : ''}. Vote: ${votesFor} for, ${votesAgainst} against${votesAbstain ? `, ${votesAbstain} abstaining` : ''}.`;
+      const how = `Decided at the board meeting held ${when}${meeting ? ` (${meeting.title})` : ''}. A quorum was present. Vote: ${votesFor} for, ${votesAgainst} against${votesAbstain ? `, ${votesAbstain} abstaining` : ''}.`;
       const fid = await finalize(req, x, approved, note, { via: 'meeting', meetingId: meeting && meeting.id, meetingDate, votesFor, votesAgainst, votesAbstain, how });
       res.json({ ok: true, fileId: fid });
     }));
@@ -355,6 +361,7 @@ module.exports = {
       req.need('arc.decide');
       const x = await load(req, req.params.id);
       if (!OPEN.includes(x.status)) fail(400, 'This request has already been decided or closed.');
+      if (!consentOn(req)) fail(400, 'In-app voting on architectural requests is turned off for this HOA. Decide it at a board meeting and record the vote.');
       const dirs = await directors(req);
       if (!dirs.some((d) => d.user_id === req.user.id)) fail(403, 'Only current directors vote on architectural requests.');
       if (dirs.some((d) => conflicted(x, d))) fail(400, 'A director applied for their own home, so this request must be decided at a board meeting.');
