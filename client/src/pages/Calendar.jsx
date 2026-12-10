@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { api, Page, Badge, Label, Loading, ErrorBox, Field, Empty, FileLink, useLoad, useAction, useBase, useToast, confirmAsk } from '../ui';
+import { api, Page, Badge, Label, Loading, ErrorBox, Field, Empty, FileLink, useLoad, useAction, useBase, useHoa, useToast, confirmAsk } from '../ui';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -21,7 +21,8 @@ function Day({ date }) {
 }
 
 export function CalendarHome() {
-  const base = useBase();
+  const base = useBase(); const h = useHoa();
+  const canMeetings = h.modules.some((m) => m.key === 'meetings');
   const [kind, setKind] = useState('');
   const [days, setDays] = useState(90);
   const { data, error } = useLoad(() => api.get(`/api${base}/calendar?${kind ? `kind=${kind}&` : ''}to=${addDays(new Date().toISOString().slice(0, 10), days)}`), [base, kind, days]);
@@ -41,9 +42,9 @@ export function CalendarHome() {
           const m = o.date.slice(0, 7);
           const head = m !== month ? (month = m, <div key={`m${m}`} className="lbl">{MONTHS[Number(m.slice(5)) - 1]} {m.slice(0, 4)}</div>) : null;
           return (
-            <React.Fragment key={`${o.eventId}-${o.originalDate}-${i}`}>
+            <React.Fragment key={`${o.eventId || `m${o.meetingId}`}-${o.originalDate}-${i}`}>
               {head}
-              <Link to={`${base}/calendar/${o.eventId}`} className="row row-top" style={o.status === 'cancelled' ? { opacity: 0.65 } : undefined}>
+              <Link to={o.meetingId ? (canMeetings ? `${base}/meetings/${o.meetingId}` : `${base}/calendar`) : `${base}/calendar/${o.eventId}`} className="row row-top" style={o.status === 'cancelled' ? { opacity: 0.65 } : undefined}>
                 <Day date={o.date} />
                 <div className="grow">
                   <div className="strong" style={o.status === 'cancelled' ? { textDecoration: 'line-through' } : undefined}>{o.title}</div>
@@ -51,6 +52,7 @@ export function CalendarHome() {
                   <div className="wrap" style={{ marginTop: 4 }}>
                     {STATUS[o.status] && <Badge level={STATUS[o.status][0]}>{o.status === 'moved' ? `Moved from ${nice(o.originalDate)}` : STATUS[o.status][1]}</Badge>}
                     {data.canManage && AUD[o.audience] && <Badge level={AUD[o.audience][0]}>{AUD[o.audience][1]}</Badge>}
+                    {o.meetingId && data.canManage && <span className="sub small">From Meetings</span>}
                     {o.repeatText && <span className="sub small">{o.repeatText}</span>}
                   </div>
                 </div>
