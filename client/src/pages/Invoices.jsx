@@ -38,6 +38,7 @@ export function InvoicesList() {
                   <b>{i.amount}</b>
                   <Badge level={i.needsMe ? 'bad' : LEVEL[i.status]}>{i.status === 'pending' ? (i.needsMe ? 'Needs you · ' : '') + `${i.approvals} of ${i.approvalsNeeded}` : i.statusLabel}</Badge>
                   {['approved', 'paid'].includes(i.status) && data.canPost && !i.postedAt && <Badge level="warn">Not in books</Badge>}
+                  {i.qboFlag && <Badge level="bad">{i.qboFlag === 'amount_differs' ? 'Amount changed' : i.qboFlag === 'paid_after_rejection' ? 'Paid after rejection' : 'Paid before approval'}</Badge>}
                 </div>
               </Link>
             ))}
@@ -93,19 +94,24 @@ export function InvoiceDetail() {
   if (error) return <Page title="Invoice" back><ErrorBox error={error} /></Page>;
   if (!data) return <Page title="Invoice" back><Loading /></Page>;
   const i = data.invoice;
-  const act = (path, body, msg) => a.run(async () => { await api.post(`/api${base}/invoices/${i.id}/${path}`, body); toast(msg); setNote(''); setRef(''); reload(); });
+  // Reloads either way, so a refusal (for example because the amount changed) shows the invoice as it is now.
+  const act = (path, body, msg) => a.run(async () => { try { await api.post(`/api${base}/invoices/${i.id}/${path}`, body); toast(msg); setNote(''); setRef(''); } finally { reload(); } });
   return (
     <Page title="Invoice" back={`${base}/invoices`}>
       <div className="card">
         <div className="sub">{i.kind === 'payment' ? `${i.category} · pay to ` : ''}{i.vendor}</div>
         <div className="big">{i.amount}</div>
+        {i.approvedAmount && <div className="sub">The board approved {i.approvedAmount}. {i.source === 'qbo' ? 'The amount above is what QuickBooks shows now.' : ''}</div>}
         <div>{i.description}</div>
         <div className="wrap mt"><Badge level={LEVEL[i.status]}>{i.status === 'pending' ? `${i.approvals} of ${i.approvalsNeeded} approvals` : i.statusLabel}</Badge>{i.budgetLine && <Badge level="mute">Budget: {i.budgetLine}</Badge>}{i.dueOn && <Badge level="mute">Due {fmtDate(i.dueOn)}</Badge>}</div>
         {i.invoiceNumber && <div className="sub mt">Invoice #{i.invoiceNumber}</div>}
+        {i.qboFlagText && <div className="err mt" role="status">{i.qboFlagText}{i.qboPaidAt ? ` (seen ${fmtDateTimeYear(i.qboPaidAt, tz)})` : ''}.</div>}
         {i.fileId && <div className="mt"><FileLink id={i.fileId} name="Open the invoice file" /></div>}
+        {(i.otherFiles || []).map((f) => <div key={f.id} className="mt"><FileLink id={f.id} name={`Also attached in QuickBooks: ${f.name}`} /></div>)}
+        {i.source === 'qbo' && i.qboBalance && i.qboBalance !== i.amount && i.qboBalance !== '$0' && <div className="sub mt">QuickBooks shows {i.qboBalance} still owed.</div>}
         {i.paidRef && <div className="sub mt">Paid {fmtDateTimeYear(i.paidAt, tz)} · {i.paidRef}</div>}
         {i.postedAt && <div className="sub">Entered in the books {fmtDateTimeYear(i.postedAt, tz)}</div>}
-        {i.source === 'qbo' && <div className="sub mt">From QuickBooks. {i.qboNote === 'done' ? 'The decision is written on the bill in QuickBooks.' : i.qboNote === 'due' ? 'Writing the decision to QuickBooks.' : i.qboNote === 'failed' ? `The decision could not be written to QuickBooks yet (${i.qboNoteError || 'unknown reason'}). The app tries again every 15 minutes.` : 'The decision will be written on the bill in QuickBooks.'} <Link to={`${base}/quickbooks`}>QuickBooks</Link></div>}
+        {i.source === 'qbo' && <div className="sub mt">From QuickBooks. {i.qboNote === 'done' ? 'The decision is written on the bill in QuickBooks.' : i.qboNote === 'due' ? 'Writing the decision to QuickBooks.' : i.qboNote === 'failed' ? `The decision could not be written to QuickBooks yet (${i.qboNoteError || 'unknown reason'}). The app tries again every 15 minutes.` : i.qboNote === 'full' ? (i.qboNoteError || 'The private note on the bill in QuickBooks is full, so the decision is recorded here only.') : 'The decision will be written on the bill in QuickBooks.'} <Link to={`${base}/quickbooks`}>QuickBooks</Link></div>}
       </div>
       {data.vendorInsurance && data.vendorInsurance.status !== 'current' && (
         <div className={data.vendorInsurance.status === 'expired' ? 'err mt' : 'note mt'} role="status">
@@ -123,7 +129,7 @@ export function InvoiceDetail() {
         <div className="card mt">
           <Field label="Note (required to reject)"><input className="in" value={note} onChange={(e) => setNote(e.target.value)} /></Field>
           <div className="wrap mt">
-            <button className="btn" disabled={a.busy} onClick={() => act('approve', { note }, 'Your approval is recorded.')}>Approve</button>
+            <button className="btn" disabled={a.busy} onClick={() => act('approve', { note, amountCents: i.amountCents }, 'Your approval is recorded.')}>Approve</button>
             <button className="btn danger" disabled={a.busy} onClick={() => act('reject', { note }, 'Rejected. Management was notified.')}>Reject</button>
           </div>
         </div>
