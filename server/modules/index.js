@@ -16,6 +16,7 @@ module.exports = [
   require('./parking'),
   require('./records'),
   require('./arc'), // after records: it files decisions in the vault
+  require('./leasing'), // after records: its papers are filed in Rental & sale files
   require('./requests'), // after records: photos are filed in the vault
   require('./calendar'),
   require('./website'), // the public community website; reads the calendar and public records

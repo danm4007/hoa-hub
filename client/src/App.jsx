@@ -12,6 +12,7 @@ import { ThreadsList, ThreadNew, ThreadDetail } from './pages/Threads';
 import Parking from './pages/Parking';
 import Todos from './pages/Todos';
 import { ArcList, ArcNew, ArcDetail } from './pages/Arc';
+import { LeasingList, LeasingNew, LeasingDetail } from './pages/Leasing';
 import { RequestsList, RequestNew, RequestDetail } from './pages/Requests';
 import Creator from './pages/Creator';
 import Invitations from './pages/Invitations';
@@ -156,6 +157,11 @@ function HoaShell() {
           </>}
           {has('todos') && <Route path="todos" element={<Todos />} />}
           {has('parking') && <Route path="parking" element={<Parking />} />}
+          {has('leasing') && <>
+            <Route path="leasing" element={<LeasingList />} />
+            <Route path="leasing/new" element={<LeasingNew />} />
+            <Route path="leasing/:id" element={<LeasingDetail />} />
+          </>}
           {has('arc') && <>
             <Route path="arc" element={<ArcList />} />
             <Route path="arc/new" element={<ArcNew />} />
