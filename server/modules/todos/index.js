@@ -60,7 +60,7 @@ module.exports = {
         WHERE t.association_id=? AND t.audience IN (?) ORDER BY (t.done_at IS NOT NULL), (t.due_on IS NOT NULL AND t.due_on < ?) DESC, t.priority, t.due_on IS NULL, t.due_on, t.id LIMIT 500`,
         [req.a.id, visibleAudiences(req), today]);
       res.json({
-        items: rows.map((t) => view(t, today)), canManage: req.can('todos.manage'), canDone: req.can('todos.done'),
+        items: rows.map((t) => view(t, today)), canManage: req.can('todos.manage'), canDone: req.can('todos.done'), canAddQuietly: !!req.creator,
         audiences: Object.entries(AUDIENCES).map(([key, v]) => ({ key, label: v.label })),
       });
     }));
@@ -74,8 +74,10 @@ module.exports = {
       const link = /^\/[A-Za-z0-9/_?=&.-]*$/.test(req.body.link || '') ? req.body.link : null;
       const rr = await db.q('INSERT INTO todos (association_id, title, detail, audience, owner_label, due_on, priority, link, created_by) VALUES (?,?,?,?,?,?,?,?,?)',
         [req.a.id, title, str(req.body.detail, 4000) || null, audience, str(req.body.owner, 80) || null, due, priority, link, req.user.id]);
-      await L.audit(req, 'todo.create', 'todo', rr.insertId, { title, audience });
-      if (req.body.notify !== false) await L.notifyRoles(req.a.id, AUDIENCES[audience].roles, `To do: ${title}`, '/todos', null, req.user.id);
+      // Only the app creator may add a to-do without notifying anyone (for loading items in bulk).
+      const notify = !(req.creator && req.body.notify === false);
+      await L.audit(req, 'todo.create', 'todo', rr.insertId, { title, audience, notified: notify });
+      if (notify) await L.notifyRoles(req.a.id, AUDIENCES[audience].roles, `To do: ${title}`, '/todos', null, req.user.id);
       res.json({ ok: true, id: rr.insertId });
     }));
 
