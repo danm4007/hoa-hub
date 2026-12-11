@@ -139,6 +139,14 @@ const SCENE = `<svg class="scene" viewBox="0 0 500 400" role="img" aria-label="T
 <g fill="#2E9E5B"><path d="M464 114c-32-8-56 4-66 20 24-9 44-9 66-20z"/><path d="M464 114c28-15 54-11 66 2-24-2-44 0-66-2z"/><path d="M464 114c-6-26 4-42 18-50-2 20-9 34-18 50z"/><path d="M464 114c-22 15-28 36-26 50 9-19 15-32 26-50z"/><path d="M464 114c24 6 36 26 38 40-13-15-24-26-38-40z"/></g>
 </svg>`;
 
+// The HOA's own Google Analytics, when a board admin has added its measurement ID in Community website.
+// Everything on these pages is already public; Google's ad features are turned off.
+function analyticsTag(site) {
+  const id = String(site.analytics_id || '').toUpperCase();
+  if (!/^G-[A-Z0-9]{4,20}$/.test(id)) return '';
+  return `<script async src="https://www.googletagmanager.com/gtag/js?id=${id}"></script><script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${id}',{allow_google_signals:false,allow_ad_personalization_signals:false});</script>`;
+}
+
 function shell(site, title, active, body) {
   const nav = [['/#news', 'News', '/news'], ['/calendar', 'Calendar', '/calendar'], ['/documents', 'Documents', '/documents'], ['/#contact', 'Contact', '']];
   const brand = site.logo_file_id ? `<img src="/logo" alt="">` : HOUSE;
@@ -149,7 +157,7 @@ function shell(site, title, active, body) {
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(HOUSE.replace('aria-hidden="true"', 'xmlns="http://www.w3.org/2000/svg"'))}">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400..900&display=swap" rel="stylesheet">
-<style>${CSS}</style></head><body><a class="skip" href="#main">Skip to content</a>
+<style>${CSS}</style>${analyticsTag(site)}</head><body><a class="skip" href="#main">Skip to content</a>
 <div class="topbar"><header class="wrap top"><a class="brand" href="/">${brand}<span>${esc(site.name)}</span></a>
 <nav aria-label="Site">${nav.map(([h, l, k]) => `<a class="hide-s" href="${h}"${k && active === k ? ' aria-current="page"' : ''}>${l}</a>`).join('')}
 ${site.duesUrl ? `<a class="btn btn-line" href="${esc(site.duesUrl)}" rel="noopener">Pay dues</a>` : ''}<a class="btn btn-ink" href="${esc(config.baseUrl)}/login">Owner sign in</a></nav></header></div>
@@ -158,7 +166,7 @@ ${site.duesUrl ? `<a class="btn btn-line" href="${esc(site.duesUrl)}" rel="noope
 <div><b>${esc(site.name)}</b>${site.tagline ? esc(site.tagline) : ''}</div>
 <div><b>Pages</b><a href="/">Home</a><br><a href="/news">News</a><br><a href="/calendar">Calendar</a><br><a href="/documents">Documents</a><br><a href="${esc(config.baseUrl)}/login">Owner sign in</a></div>
 <div>${links ? `<b>Useful links</b>${links}` : ''}</div>
-</div><div class="base">© ${new Date().getFullYear()} ${esc(site.name)}. Official records, minutes and financials are in the <a href="${esc(config.baseUrl)}/login">owner portal</a>. Website and owner portal by <a href="https://ourhoaoffice.com">Our HOA Office</a>.</div></div></footer>
+</div><div class="base">© ${new Date().getFullYear()} ${esc(site.name)}. Official records, minutes and financials are in the <a href="${esc(config.baseUrl)}/login">owner portal</a>. Website and owner portal by <a href="https://ourhoaoffice.com">Our HOA Office</a>.${analyticsTag(site) ? ' This site counts visits with Google Analytics.' : ''}</div></div></footer>
 </body></html>`;
 }
 
