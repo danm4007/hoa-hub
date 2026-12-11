@@ -37,9 +37,9 @@ export function Members() {
       <ErrorBox error={a.error} />
       {link && (
         <div className="note mt">
-          Invitation for <b>{link.email}</b> {link.emailed ? 'was emailed.' : 'is ready. Email isn\'t set up yet, so send them this link:'}
-          <div style={{ wordBreak: 'break-all', marginTop: 6 }}><a href={link.url}>{link.url}</a></div>
-          <button className="btn secondary mt" onClick={() => { navigator.clipboard && navigator.clipboard.writeText(link.url); toast('Link copied.'); }}>Copy link</button>
+          Invitation for <b>{link.email}</b> {link.emailed ? 'was emailed. Only they get the link.' : 'is ready. The email did not go out, so send them this link:'}
+          {link.url && <div style={{ wordBreak: 'break-all', marginTop: 6 }}><a href={link.url}>{link.url}</a></div>}
+          {link.url && <button className="btn secondary mt" onClick={() => { navigator.clipboard && navigator.clipboard.writeText(link.url); toast('Link copied.'); }}>Copy link</button>}
         </div>
       )}
       {canManage && (inv ? (

@@ -46,7 +46,7 @@ async function addEvent(requestId, userId, body, { kind = 'event', internal = 0 
   return r.insertId;
 }
 // Only pictures and PDFs: these come from phones, and a stray file type is more likely a mistake.
-const okFile = (f) => /^image\//.test(f.mimetype || '') || f.mimetype === 'application/pdf';
+const okFile = (f) => (/^image\//.test(f.mimetype || '') && !/svg/i.test(f.mimetype || '') && !/\.svgz?$/i.test(f.originalname || '')) || f.mimetype === 'application/pdf';
 async function attach(req, x, files, internal) {
   const bad = files.find((f) => !okFile(f));
   if (bad) fail(400, `"${bad.originalname}" isn't a photo. Attach photos (or a PDF).`);

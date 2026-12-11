@@ -26,9 +26,11 @@ async function siteForHost(host) {
   const h = String(host || '').toLowerCase().split(':')[0].replace(/^www\./, '');
   if (!h) return null;
   if (Date.now() - cache.at > 60000) {
-    const rows = await db.q('SELECT s.*, a.name, a.timezone, a.id AS aid FROM site_settings s JOIN associations a ON a.id=s.association_id WHERE s.enabled=1');
+    const rows = await db.q('SELECT s.*, a.name, a.timezone, a.id AS aid FROM site_settings s JOIN associations a ON a.id=s.association_id WHERE s.enabled=1 ORDER BY s.association_id');
     const map = new Map();
-    for (const r of rows) for (const d of domainList(r.domains)) map.set(d.replace(/^www\./, ''), r);
+    // The first HOA to claim an address keeps it, and the app's own address is never a community website.
+    const appHost = domainList(config.baseUrl)[0].replace(/^www\./, '');
+    for (const r of rows) for (const d of domainList(r.domains)) { const k = d.replace(/^www\./, ''); if (k !== appHost && !map.has(k)) map.set(k, r); }
     cache = { at: Date.now(), map };
   }
   return cache.map.get(h) || null;
@@ -83,11 +85,14 @@ module.exports = {
           const list = domainList(b.domains);
           const bad = list.find((d) => !validDomain(d));
           if (bad) fail(400, `"${bad}" isn't a web address like whitemarsh.ourhoaoffice.com.`);
-          const appHost = domainList(config.baseUrl)[0];
-          if (list.includes(appHost)) fail(400, 'That is the app\'s own address. Use a different one for the website.');
+          // Addresses are compared without "www.", the same way visitors are matched to a website.
+          const bare = (d) => d.replace(/^www\./, '');
+          const appHosts = new Set([domainList(config.baseUrl)[0], 'hoa.ourhoaoffice.com', 'hoa.connect2localbusinesses.com',
+            ...String(process.env.OLD_APP_HOSTS || '').split(',').map((h) => h.trim().toLowerCase()).filter(Boolean)].map(bare));
+          if (list.some((d) => appHosts.has(bare(d)))) fail(400, 'That is the app\'s own address. Use a different one for the website.');
+          const other = await db.q('SELECT association_id, domains FROM site_settings WHERE association_id<>?', [req.a.id]);
           for (const d of list) {
-            const other = await db.q('SELECT association_id, domains FROM site_settings WHERE association_id<>?', [req.a.id]);
-            if (other.some((o) => domainList(o.domains).includes(d))) fail(400, `${d} is already used by another HOA.`);
+            if (other.some((o) => domainList(o.domains).map(bare).includes(bare(d)))) fail(400, `${d} is already used by another HOA.`);
           }
           domains = list.join(', ');
         }

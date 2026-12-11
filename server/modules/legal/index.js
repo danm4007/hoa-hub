@@ -159,6 +159,7 @@ module.exports = {
 
     r.post('/unlock', wrap(async (req, res) => {
       needLegal(req);
+      L.limit(`legal-unlock:${req.user.id}`, 10, 15 * 60 * 1000, 'Too many tries. Wait 15 minutes, then try again.');
       const code = String(req.body.code || '').replace(/\s/g, '');
       const s = await secondStep(req.user.id);
       let ok = false;
@@ -167,12 +168,12 @@ module.exports = {
         if (stepUsed != null) { ok = true; await db.q('UPDATE user_second_step SET totp_last_step=? WHERE user_id=?', [stepUsed, req.user.id]); }
       }
       if (!ok && s && s.email_code_hash && L.fromSql(s.email_code_expires_at) > new Date()) {
-        if (s.email_code_tries >= 5) fail(429, 'Too many tries. Ask for a new code.');
+        // Count the try first, in one statement, so tries sent at the same moment can't get past the limit of 5.
+        const counted = await db.q('UPDATE user_second_step SET email_code_tries=email_code_tries+1 WHERE user_id=? AND email_code_tries<5', [req.user.id]);
+        if (!counted.affectedRows) fail(429, 'Too many tries. Ask for a new code.');
         if (crypto.timingSafeEqual(Buffer.from(s.email_code_hash), Buffer.from(hashCode(req.user.id, code)))) {
           ok = true;
           await db.q('UPDATE user_second_step SET email_code_hash=NULL, email_code_expires_at=NULL, email_code_tries=0 WHERE user_id=?', [req.user.id]);
-        } else {
-          await db.q('UPDATE user_second_step SET email_code_tries=email_code_tries+1 WHERE user_id=?', [req.user.id]);
         }
       }
       if (!ok) { await log(req, 'unlock_failed'); fail(400, 'That code is not right or has expired.'); }

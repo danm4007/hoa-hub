@@ -24,6 +24,8 @@ function tooMany(ip) {
 }
 
 const clean = (v, max) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, max);
+// One line only: used for anything that can reach an email subject or the Reply-To name.
+const line = (v, max) => clean(v, max).replace(/[\r\n\u2028\u2029]+/g, ' ');
 const pick = (v, list) => (list.includes(v) ? v : null);
 const EMAIL = /^[^\s@<>()",;]+@[^\s@<>()",;]+\.[a-z]{2,}$/i;
 
@@ -40,7 +42,8 @@ module.exports = function leads() {
     }
     res.setHeader('Cache-Control', 'no-store');
     if (req.method === 'OPTIONS') return res.status(origin && ORIGINS.has(origin) ? 204 : 403).end();
-    if (config.isProd && origin && !ORIGINS.has(origin)) return res.status(403).json({ error: 'Blocked request.' });
+    // The form on the sales site always sends its Origin. A post without one is a script, not a visitor.
+    if (config.isProd && (origin ? !ORIGINS.has(origin) : req.method === 'POST')) return res.status(403).json({ error: 'Blocked request.' });
     next();
   });
 
@@ -51,8 +54,8 @@ module.exports = function leads() {
     if (tooMany(req.ip || 'x')) return res.status(429).json({ error: 'Too many tries. Please email support@ourhoaoffice.com instead.' });
 
     const lead = {
-      name: clean(b.name, 120), email: clean(b.email, 190).toLowerCase(), phone: clean(b.phone, 40),
-      hoa_name: clean(b.hoa, 160), homes: clean(b.homes, 20).replace(/[^\d,+\- ]/g, ''),
+      name: line(b.name, 120), email: line(b.email, 190).toLowerCase(), phone: line(b.phone, 40),
+      hoa_name: line(b.hoa, 160), homes: clean(b.homes, 20).replace(/[^\d,+\- ]/g, ''),
       role: pick(clean(b.role, 60), ROLES), managed: pick(clean(b.managed, 60), MANAGED), interest: pick(clean(b.interest, 60), INTEREST),
       message: clean(b.message, 4000), page: clean(b.page, 255), source: clean(b.source, 255),
     };
@@ -75,6 +78,8 @@ module.exports = function leads() {
     const subj = `New lead: ${lead.hoa_name || lead.name}${lead.homes ? ` (${lead.homes} homes)` : ''}`;
     await L.sendEmail(null, LEADS_TO, subj.slice(0, 250), lines.join('\n'), { replyTo: `${lead.name.replace(/[<>"]/g, '')} <${lead.email}>` });
 
+    // The thank-you email goes to whatever address was typed, so it is capped per hour for everyone together.
+    if (L.tooMany('leads-autoreply', 30, 60 * 60 * 1000)) return res.json({ ok: true });
     const first = lead.name.split(/\s+/)[0];
     await L.sendEmail(null, lead.email, 'Thanks for your interest in Our HOA Office', [
       `Hi ${first},`, '',

@@ -303,6 +303,8 @@ module.exports = {
       const ask = staff && req.can('arc.review') && !!req.body.requestInfo;
       const internal = staff && !!req.body.internal && !ask;
       if (!body && !(req.files || []).length) fail(400, 'Write a note or attach a file.');
+      // Files on a request are shown to the owner, so an internal note can't carry one.
+      if (internal && (req.files || []).length) fail(400, 'The owner would see files attached here. Post the note as internal without the file, and keep the file in Records.');
       if (req.files && req.files.length) await attach(req, x, req.files, []);
       if (body) await addEvent(x.id, req.user.id, body, { kind: ask ? 'info_request' : 'comment', internal: internal ? 1 : 0 });
       if (ask) {
