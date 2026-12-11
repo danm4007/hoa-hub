@@ -20,11 +20,12 @@ export function QuickBooks() {
             <div className="strong">How it works</div>
             <ol className="sub" style={{ paddingLeft: 18, lineHeight: 1.5 }}>
               <li>The bookkeeper enters bills in QuickBooks as usual, with the vendor's invoice attached.</li>
-              <li>Every 15 minutes, new unpaid bills come in here as invoices for the board to approve.</li>
+              <li>Every 15 minutes, new bills come in here as invoices for the board to approve, with their attached files. Files added to a bill later come in too.</li>
               <li>When the board approves or rejects one, the decision is written on the bill's private note in QuickBooks.</li>
-              <li>When the bill is paid in QuickBooks, it is marked paid here.</li>
+              <li>When the bill is paid in QuickBooks, it is marked paid here. A bill paid before the board approved it, or after it was rejected, is flagged.</li>
+              <li>If the amount changes in QuickBooks, the invoice shows the new amount and keeps the approved one. An unpaid bill goes back to the board for approval.</li>
             </ol>
-            <div className="sub small">Only bills entered after the connection are brought in. The app never pays anything.</div>
+            <div className="sub small">Bills entered after QuickBooks was first connected are brought in, including any entered while it was disconnected. The app never pays anything.</div>
           </div>
           <Label>Connection</Label>
           <div className="card">
@@ -37,10 +38,10 @@ export function QuickBooks() {
                 <div className="wrap"><b>{c.company || 'QuickBooks company'}</b>{c.sandbox && <Badge level="warn">Sandbox (test)</Badge>}{c.lastError ? <Badge level="bad">Needs attention</Badge> : <Badge level="ok">Connected</Badge>}</div>
                 <div className="sub small mt">Connected {fmtDateTimeYear(c.connectedAt, tz)}{c.lastSyncAt ? ` · last checked ${fmtDateTimeYear(c.lastSyncAt, tz)}` : ''}</div>
                 {c.lastError && <div className="err">{c.lastError}</div>}
-                <div className="sub mt">{data.imported} bill{data.imported === 1 ? '' : 's'} brought in so far, {data.waiting} waiting for approval.{data.notesFailed ? ` ${data.notesFailed} decision${data.notesFailed === 1 ? '' : 's'} could not be written to QuickBooks yet; the app keeps trying.` : ''}</div>
+                <div className="sub mt">{data.imported} bill{data.imported === 1 ? '' : 's'} brought in so far, {data.waiting} waiting for approval.{data.notesFailed ? ` ${data.notesFailed} decision${data.notesFailed === 1 ? '' : 's'} could not be written to QuickBooks yet; the app keeps trying.` : ''}{data.notesFull ? ` ${data.notesFull} decision${data.notesFull === 1 ? ' was' : 's were'} not written because the bill's note in QuickBooks is full.` : ''}{data.flagged ? ` ${data.flagged} bill${data.flagged === 1 ? ' is' : 's are'} flagged for the board to look at.` : ''}</div>
                 <ErrorBox error={a.error} />
                 <div className="wrap mt">
-                  {data.canSync && <button className="btn" disabled={a.busy} onClick={() => a.run(async () => { const r = await api.post(`/api${base}/quickbooks/sync`); toast(`Checked QuickBooks: ${r.imported || 0} new bill${r.imported === 1 ? '' : 's'}, ${r.paid || 0} marked paid.`); reload(); })}>Check QuickBooks now</button>}
+                  {data.canSync && <button className="btn" disabled={a.busy} onClick={() => a.run(async () => { const r = await api.post(`/api${base}/quickbooks/sync`); toast(`Checked QuickBooks: ${r.imported || 0} new bill${r.imported === 1 ? '' : 's'}, ${r.paid || 0} marked paid.${r.more ? ' More bills are still coming in.' : ''}`); reload(); })}>Check QuickBooks now</button>}
                   <Link className="btn secondary" to={`${base}/invoices`}>Invoices</Link>
                   {data.canConnect && <button className="btn secondary" disabled={a.busy} onClick={() => confirmAsk('Disconnect QuickBooks? Invoices already brought in stay here.') && a.run(async () => { await api.post(`/api${base}/quickbooks/disconnect`); toast('QuickBooks disconnected.'); reload(); })}>Disconnect</button>}
                 </div>

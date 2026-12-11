@@ -11,6 +11,7 @@ const KINDS = { invoice: 'Vendor invoice', payment: 'Payment request' };
 const CATEGORIES = ['Owner refund', 'Reimbursement', 'Transfer to reserves', 'Tax or government fee', 'Insurance premium', 'Utility', 'Other'];
 // Everyone who handles money hears about approvals and rejections.
 const MONEY_ROLES = ['manager', 'board', 'bookkeeper'];
+const QBO_FLAGS = require('../quickbooks/plan').FLAG_TEXT;
 
 // A cell starting with = + - @ would run as a formula in Excel, so it gets a leading apostrophe (numbers stay as they are).
 const csvCell = (v) => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -51,7 +52,11 @@ function view(inv, extra) {
     kind: inv.kind || 'invoice', kindLabel: KINDS[inv.kind] || KINDS.invoice, category: inv.category,
     approvalsNeeded: inv.approvals_needed, fileId: inv.file_id, projectId: inv.project_id, paidRef: inv.paid_ref, paidAt: L.iso(inv.paid_at),
     approvedAt: L.iso(inv.approved_at), postedAt: L.iso(inv.posted_at), createdAt: L.iso(inv.created_at),
-    source: inv.source || null, qboNote: inv.qbo_note || null, qboNoteError: inv.qbo_note_error || null, ...extra,
+    source: inv.source || null, qboNote: inv.qbo_note || null, qboNoteError: inv.qbo_note_error || null,
+    // The amount the board approved, when it is not the amount the bill shows now.
+    approvedAmount: inv.approved_amount_cents != null && Number(inv.approved_amount_cents) !== Number(inv.amount_cents) ? L.money(inv.approved_amount_cents) : null,
+    qboBalance: inv.source === 'qbo' && inv.qbo_balance_cents != null ? L.money(inv.qbo_balance_cents) : null,
+    qboPaidAt: L.iso(inv.qbo_paid_at), qboFlag: inv.qbo_flag || null, qboFlagText: inv.qbo_flag ? (QBO_FLAGS[inv.qbo_flag] || null) : null, ...extra,
   };
 }
 
@@ -174,9 +179,12 @@ module.exports = {
           (SELECT m.title FROM memberships m WHERE m.user_id=e.user_id AND m.association_id=? AND m.role IN ('board','manager') ORDER BY m.active DESC LIMIT 1) AS title
         FROM invoice_events e LEFT JOIN users u ON u.id=e.user_id WHERE e.invoice_id=? ORDER BY e.id`, [req.a.id, inv.id]);
       const approvals = events.filter((e) => e.action === 'approve').length;
+      // Other files brought in from the bill in QuickBooks, besides the invoice's own file.
+      const otherFiles = inv.source === 'qbo' ? await db.q(`SELECT f.id, f.name FROM qbo_attachments q JOIN files f ON f.id=q.file_id
+        WHERE q.invoice_id=? AND q.status='saved' AND f.association_id=? AND f.archived=0 AND (? IS NULL OR f.id<>?) ORDER BY f.id`, [inv.id, req.a.id, inv.file_id, inv.file_id]) : [];
       const acted = events.some((e) => e.user_id === req.user.id && ['approve', 'reject'].includes(e.action));
       res.json({
-        invoice: view(inv, { approvals }),
+        invoice: view(inv, { approvals, otherFiles: otherFiles.map((f) => ({ id: f.id, name: f.name })) }),
         events: events.map((e) => ({ action: e.action, note: e.note, by: e.name ? `${e.name}${e.title ? ' (' + e.title + ')' : ''}` : (!e.user_id && inv.source === 'qbo' ? 'QuickBooks' : 'Someone'), at: L.iso(e.created_at) })),
         canApprove: req.can('invoices.approve') && mayApprove(req) && inv.status === 'pending' && !acted,
         requiredApprovers: requiredTitles(req),
@@ -214,6 +222,11 @@ module.exports = {
         if (mine) fail(400, 'You already rejected this invoice.');
         if (inv.status === 'rejected') handled(req, await lastEvent(t, inv.id, ['reject']), 'rejected');
         if (inv.status !== 'pending') fail(409, 'This invoice is no longer waiting for approval.');
+        // The app sends the amount the director was looking at. If it changed since (for example in QuickBooks),
+        // the approval is refused so the new amount is seen before it is approved.
+        if (req.body.amountCents != null && Number(req.body.amountCents) !== Number(inv.amount_cents)) {
+          fail(409, `The amount changed to ${L.money(inv.amount_cents)} since you opened this invoice. Please look it over and approve again.`);
+        }
         await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, req.user.id, 'approve', str(req.body.note, 500) || null]);
         const n = (await t.one("SELECT COUNT(*) AS n FROM invoice_events WHERE invoice_id=? AND action='approve'", [inv.id])).n;
         // Named approvers (such as President and Treasurer) must each have approved, as well as the count being met.
@@ -223,15 +236,22 @@ module.exports = {
           covered = need.every((want) => who.some((w) => titleMatches(w.title, want)));
         }
         const done = n >= Math.max(inv.approvals_needed, need.length) && covered;
+        let paidAlready = false;
         if (done) {
-          await t.q("UPDATE invoices SET status='approved', approved_at=UTC_TIMESTAMP() WHERE id=?", [inv.id]);
-          await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, null, 'approved', `Fully approved (${n} of ${Math.max(inv.approvals_needed, need.length)})`]);
+          await t.q("UPDATE invoices SET status='approved', approved_at=UTC_TIMESTAMP(), approved_amount_cents=amount_cents WHERE id=?", [inv.id]);
+          await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, null, 'approved', `Fully approved (${n} of ${Math.max(inv.approvals_needed, need.length)}) for ${L.money(inv.amount_cents)}`]);
+          // Already paid in full in QuickBooks before the approval: it is paid, and stays marked as paid before approval.
+          if (inv.qbo_paid_at && Number(inv.qbo_balance_cents) === 0) {
+            await t.q("UPDATE invoices SET status='paid', paid_ref='Paid in QuickBooks before approval', paid_at=qbo_paid_at WHERE id=?", [inv.id]);
+            await t.q('INSERT INTO invoice_events (invoice_id, user_id, action, note) VALUES (?,?,?,?)', [inv.id, null, 'paid', 'Paid in QuickBooks before approval']);
+            paidAlready = true;
+          }
         }
-        return { inv, done, n };
+        return { inv, done, n, paidAlready };
       });
       if (!result.repeat) {
         await L.audit(req, 'invoice.approve', 'invoice', result.inv.id, { approvals: result.n });
-        if (result.done) await L.notifyRoles(req.a.id, MONEY_ROLES, `Approved to pay: ${result.inv.vendor}, ${L.money(result.inv.amount_cents)}`, `/invoices/${result.inv.id}`, null, req.user.id);
+        if (result.done) await L.notifyRoles(req.a.id, MONEY_ROLES, `${result.paidAlready ? 'Approved (already paid in QuickBooks)' : 'Approved to pay'}: ${result.inv.vendor}, ${L.money(result.inv.amount_cents)}`, `/invoices/${result.inv.id}`, null, req.user.id);
         // A bill from QuickBooks gets the approval written on it there.
         if (result.done && result.inv.source === 'qbo') await require('../quickbooks').queueNote(req.a.id, result.inv.id);
       }

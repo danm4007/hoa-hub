@@ -209,7 +209,7 @@ function client() {
     VALUES (?,?,?,?,?,?, UTC_TIMESTAMP() - INTERVAL 1 MINUTE, NULL, UTC_TIMESTAMP() - INTERVAL 1 HOUR)`, [aid, 'sandbox', realm, 'Check HOA (sandbox)', box.seal('qbo', 'old-access'), box.seal('qbo', 'old-refresh')]);
   const qbo = require('../server/modules/quickbooks');
   let out = await qbo.sync(aid);
-  assert(out.imported === 2, 'two unpaid bills brought in, the paid one skipped: ' + JSON.stringify(out));
+  assert(out.imported === 3, 'all three bills brought in, the paid one too: ' + JSON.stringify(out));
   const conn = await db.one('SELECT * FROM qbo_connections WHERE association_id=?', [aid]);
   assert(box.open('qbo', conn.refresh_enc).startsWith('fake-refresh-') && !conn.refresh_enc.includes('fake'), 'new refresh token saved, encrypted');
   out = await qbo.sync(aid);
@@ -225,7 +225,14 @@ function client() {
   r = await pres.get(`${A}/files/${r.data.invoice.fileId}`);
   assert(r.data.toString().includes('lawn invoice'), 'attached file opens');
   r = await bk.get(`${A}/quickbooks`);
-  assert(r.data.connection && r.data.canConnect && r.data.imported === 2, 'bookkeeper sees the connection and can manage it');
+  assert(r.data.connection && r.data.canConnect && r.data.imported === 3 && r.data.flagged === 1, 'bookkeeper sees the connection and can manage it');
+  // The FPL bill was already paid in QuickBooks: it waits for approval, flagged, and is not shown as one to pay.
+  r = await pres.get(`${A}/invoices`);
+  const fpl = r.data.invoices.find((i) => i.vendor === 'FPL');
+  assert(fpl && fpl.status === 'pending' && fpl.qboFlag === 'paid_before_approval', 'bill paid before approval is flagged: ' + JSON.stringify(fpl));
+  r = await pres.post(`${A}/invoices/${fpl.id}/approve`, { amountCents: fpl.amountCents });
+  r = await pres.get(`${A}/invoices/${fpl.id}`);
+  assert(r.data.invoice.status === 'paid' && r.data.invoice.paidRef === 'Paid in QuickBooks before approval' && r.data.invoice.qboFlag === 'paid_before_approval', 'approving it afterwards records it as paid, still flagged');
   r = await owner.get(`${A}/quickbooks`);
   assert(r.status === 403, 'owner cannot see QuickBooks');
 
@@ -234,7 +241,7 @@ function client() {
   assert(r.data.approved, 'lawn bill approved');
   await new Promise((res) => setTimeout(res, 300));
   out = await qbo.sync(aid);
-  assert(/^Approved in Our HOA Office on .+ by Pat President \(President\)\.\nEntered by Barb$/.test(bills[101].PrivateNote), 'approval written on the bill, Barb\'s note kept: ' + bills[101].PrivateNote);
+  assert(/^Approved in Our HOA Office on .+ by Pat President \(President\), for \$500\.\nEntered by Barb$/.test(bills[101].PrivateNote), 'approval written on the bill, Barb\'s note kept: ' + bills[101].PrivateNote);
   assert(bills[101].TotalAmt === 500 && bills[101].VendorRef.name === 'Green Lawn LLC', 'nothing else on the bill changed');
   r = await pres.get(`${A}/invoices/${lawn.id}`);
   assert(r.data.invoice.qboNote === 'done', 'app shows the note was written');
@@ -255,6 +262,10 @@ function client() {
   await qbo.sync(aid);
   r = await pres.get(`${A}/invoices/${roof.id}`);
   assert(r.data.invoice.amount === '$2,600' && r.data.invoice.approvals === 0 && r.data.events.some((e) => e.action === 'approve_void'), 'earlier approval no longer counts after the amount changed');
+
+  // A director who opened the roof bill before the change can't approve the old amount.
+  r = await pres.post(`${A}/invoices/${roof.id}/approve`, { amountCents: 245000 });
+  assert(r.status === 409 && /changed to \$2,600/.test(r.data.error || ''), 'approval of the old amount refused: ' + JSON.stringify(r.data));
 
   // Rejecting writes the reason on the bill.
   r = await pres.post(`${A}/invoices/${roof.id}/reject`, { note: 'Get a second quote' });

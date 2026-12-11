@@ -12,7 +12,8 @@
   "scripts": {
     "build": "node scripts/make-icons.js && vite build --config client/vite.config.mjs",
     "start": "node server/index.js",
-    "migrate": "node server/migrate-cli.js"
+    "migrate": "node server/migrate-cli.js",
+    "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
     "@vitejs/plugin-react": "^6.3.0",
