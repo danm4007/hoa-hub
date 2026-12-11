@@ -84,6 +84,15 @@ async function main() {
     }
   }
 
+  // Routes that need the signed-in session but live outside one HOA's address (e.g. the QuickBooks return address).
+  for (const m of modules) {
+    if (m.sessionRoutes) {
+      const sr = express.Router();
+      m.sessionRoutes(sr);
+      app.use(`/api/${m.key}`, sr);
+    }
+  }
+
   const scoped = express.Router({ mergeParams: true });
   for (const m of modules) {
     const mr = express.Router({ mergeParams: true });

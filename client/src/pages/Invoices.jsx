@@ -7,7 +7,7 @@ const LEVEL = { pending: 'warn', approved: 'ok', rejected: 'bad', paid: 'mute' }
 const CATEGORIES = ['Owner refund', 'Reimbursement', 'Transfer to reserves', 'Tax or government fee', 'Insurance premium', 'Utility', 'Other'];
 
 export function InvoicesList() {
-  const base = useBase();
+  const base = useBase(); const h = useHoa();
   const [sp, setSp] = useSearchParams();
   const status = sp.get('status') || '';
   const { data, error } = useLoad(() => api.get(`/api${base}/invoices${status ? '?status=' + status : ''}`), [base, status]);
@@ -28,11 +28,12 @@ export function InvoicesList() {
               </div>
             </div>
           )}
+          {h.modules.some((m) => m.key === 'quickbooks') && <Link to={`${base}/quickbooks`} className="row mt"><div className="grow"><div className="strong">QuickBooks Online</div><div className="sub small">New bills from QuickBooks come in here for approval</div></div></Link>}
           <div className="mt"><Pills value={status} onChange={(v) => setSp(v ? { status: v } : {})} options={[{ value: '', label: 'All' }, { value: 'pending', label: 'Waiting' }, { value: 'approved', label: 'To pay' }, { value: 'paid', label: 'Paid' }, ...(data.canPost ? [{ value: 'unposted', label: 'Not in books' }] : []), { value: 'rejected', label: 'Rejected' }]} /></div>
           <div className="stack mt">
             {data.invoices.length === 0 ? <Empty>No invoices here.</Empty> : data.invoices.map((i) => (
               <Link key={i.id} to={`${base}/invoices/${i.id}`} className="row">
-                <div className="grow"><div className="strong">{i.vendor}</div><div className="sub ellipsis">{i.kind === 'payment' ? `${i.category} · ` : ''}{i.description || i.budgetLine || ''}</div></div>
+                <div className="grow"><div className="strong">{i.vendor}{i.source === 'qbo' ? <span className="sub small"> · QuickBooks</span> : null}</div><div className="sub ellipsis">{i.kind === 'payment' ? `${i.category} · ` : ''}{i.description || i.budgetLine || ''}</div></div>
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
                   <b>{i.amount}</b>
                   <Badge level={i.needsMe ? 'bad' : LEVEL[i.status]}>{i.status === 'pending' ? (i.needsMe ? 'Needs you · ' : '') + `${i.approvals} of ${i.approvalsNeeded}` : i.statusLabel}</Badge>
@@ -80,7 +81,7 @@ export function InvoiceNew() {
   );
 }
 
-const ACTION_TEXT = { upload: 'Sent for approval', approve: 'Approved', reject: 'Rejected', paid: 'Paid', comment: 'Comment', approved: 'Fully approved', posted: 'Entered in the books' };
+const ACTION_TEXT = { upload: 'Sent for approval', approve: 'Approved', reject: 'Rejected', paid: 'Paid', comment: 'Comment', approved: 'Fully approved', posted: 'Entered in the books', approve_void: 'Approved before the amount changed' };
 
 export function InvoiceDetail() {
   const { id } = useParams();
@@ -104,6 +105,7 @@ export function InvoiceDetail() {
         {i.fileId && <div className="mt"><FileLink id={i.fileId} name="Open the invoice file" /></div>}
         {i.paidRef && <div className="sub mt">Paid {fmtDateTimeYear(i.paidAt, tz)} · {i.paidRef}</div>}
         {i.postedAt && <div className="sub">Entered in the books {fmtDateTimeYear(i.postedAt, tz)}</div>}
+        {i.source === 'qbo' && <div className="sub mt">From QuickBooks. {i.qboNote === 'done' ? 'The decision is written on the bill in QuickBooks.' : i.qboNote === 'due' ? 'Writing the decision to QuickBooks.' : i.qboNote === 'failed' ? `The decision could not be written to QuickBooks yet (${i.qboNoteError || 'unknown reason'}). The app tries again every 15 minutes.` : 'The decision will be written on the bill in QuickBooks.'} <Link to={`${base}/quickbooks`}>QuickBooks</Link></div>}
       </div>
       {data.vendorInsurance && data.vendorInsurance.status !== 'current' && (
         <div className={data.vendorInsurance.status === 'expired' ? 'err mt' : 'note mt'} role="status">

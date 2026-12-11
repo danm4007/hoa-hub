@@ -43,12 +43,21 @@ function view(inv, extra) {
     budgetLine: inv.budget_line, invoiceNumber: inv.invoice_number, dueOn: inv.due_on, status: inv.status, statusLabel: STATUS_LABELS[inv.status],
     kind: inv.kind || 'invoice', kindLabel: KINDS[inv.kind] || KINDS.invoice, category: inv.category,
     approvalsNeeded: inv.approvals_needed, fileId: inv.file_id, projectId: inv.project_id, paidRef: inv.paid_ref, paidAt: L.iso(inv.paid_at),
-    approvedAt: L.iso(inv.approved_at), postedAt: L.iso(inv.posted_at), createdAt: L.iso(inv.created_at), ...extra,
+    approvedAt: L.iso(inv.approved_at), postedAt: L.iso(inv.posted_at), createdAt: L.iso(inv.created_at),
+    source: inv.source || null, qboNote: inv.qbo_note || null, qboNoteError: inv.qbo_note_error || null, ...extra,
   };
+}
+
+// How many approvals a new item needs, from the HOA's saved settings (used by the QuickBooks import too).
+function approvalsNeeded(settings, cents) {
+  const rule = (settings && settings.invoiceRule) || { thresholdCents: 100000, under: 1, over: 2 };
+  const named = (Array.isArray(settings && settings.invoiceApprovers) ? settings.invoiceApprovers : []).map((x) => String(x).trim()).filter(Boolean);
+  return Math.max(neededFor(cents, rule), named.length);
 }
 
 module.exports = {
   key: 'invoices',
+  approvalsNeeded,
   name: 'Invoice approvals',
   hint: 'Approve and track payments',
   visible: (req) => req.can('invoices.view'),
@@ -161,7 +170,7 @@ module.exports = {
       const acted = events.some((e) => e.user_id === req.user.id && ['approve', 'reject'].includes(e.action));
       res.json({
         invoice: view(inv, { approvals }),
-        events: events.map((e) => ({ action: e.action, note: e.note, by: e.name ? `${e.name}${e.title ? ' (' + e.title + ')' : ''}` : 'Someone', at: L.iso(e.created_at) })),
+        events: events.map((e) => ({ action: e.action, note: e.note, by: e.name ? `${e.name}${e.title ? ' (' + e.title + ')' : ''}` : (!e.user_id && inv.source === 'qbo' ? 'QuickBooks' : 'Someone'), at: L.iso(e.created_at) })),
         canApprove: req.can('invoices.approve') && mayApprove(req) && inv.status === 'pending' && !acted,
         requiredApprovers: requiredTitles(req),
         canPay: req.can('invoices.pay') && inv.status === 'approved',
@@ -216,6 +225,8 @@ module.exports = {
       if (!result.repeat) {
         await L.audit(req, 'invoice.approve', 'invoice', result.inv.id, { approvals: result.n });
         if (result.done) await L.notifyRoles(req.a.id, MONEY_ROLES, `Approved to pay: ${result.inv.vendor}, ${L.money(result.inv.amount_cents)}`, `/invoices/${result.inv.id}`, null, req.user.id);
+        // A bill from QuickBooks gets the approval written on it there.
+        if (result.done && result.inv.source === 'qbo') await require('../quickbooks').queueNote(req.a.id, result.inv.id);
       }
       res.json({ ok: true, approved: result.done, approvals: result.n, needed: result.inv.approvals_needed, alreadyRecorded: !!result.repeat });
     }));
@@ -238,6 +249,7 @@ module.exports = {
       if (!result.repeat) {
         await L.audit(req, 'invoice.reject', 'invoice', result.inv.id, { note });
         await L.notifyRoles(req.a.id, MONEY_ROLES, `${result.inv.kind === 'payment' ? 'Payment request' : 'Invoice'} rejected: ${result.inv.vendor}`, `/invoices/${result.inv.id}`, note, req.user.id);
+        if (result.inv.source === 'qbo') await require('../quickbooks').queueNote(req.a.id, result.inv.id);
       }
       res.json({ ok: true, alreadyRecorded: !!result.repeat });
     }));

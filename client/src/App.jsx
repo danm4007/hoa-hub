@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Navigate, NavLink, Route, Routes, useParams } from 'react-router-dom';
 import { api, HoaCtx, Icon, Loading, ErrorBox, AuthCtx, useAuth } from './ui';
-import { Login, Setup, AcceptInvite, ResetPassword, PublicLookup } from './pages/Auth';
+import { Login, Setup, AcceptInvite, ResetPassword, PublicLookup, SignInLink } from './pages/Auth';
 import Home from './pages/Home';
 import { MeetingsList, MeetingNew, MeetingDetail, NoticeProof, Announcement } from './pages/Meetings';
 import { InvoicesList, InvoiceNew, InvoiceDetail } from './pages/Invoices';
@@ -20,6 +20,8 @@ import Website from './pages/Website';
 import ImportFiles from './pages/ImportFiles';
 import { RecordsHome, RecordsFolder } from './pages/Records';
 import { Members, Settings, Account, Activity } from './pages/Admin';
+import { LegalHome, LegalMatter, LegalLog, LegalSecurity } from './pages/Legal';
+import { QuickBooks } from './pages/QuickBooks';
 
 export default function App() {
   const [me, setMe] = useState(undefined); // undefined = loading, null = signed out
@@ -41,6 +43,7 @@ export default function App() {
         <Route path="/setup" element={<Setup />} />
         <Route path="/invite/:token" element={<AcceptInvite />} />
         <Route path="/reset/:token" element={<ResetPassword />} />
+        <Route path="/signin/:token" element={<SignInLink />} />
         <Route path="/lookup/:token" element={<PublicLookup />} />
         <Route path="/creator" element={me ? <Creator /> : <Navigate to="/login" replace />} />
         <Route path="/a/:aid/*" element={me ? <HoaShell /> : <Navigate to="/login" replace />} />
@@ -93,6 +96,7 @@ function navFor(ctx) {
     if (has('todos') && ctx.me.perms['todos.view']) items.push({ to: `${base}/todos`, label: 'To-do', icon: 'records' });
     if (has('invoices')) items.push({ to: `${base}/invoices`, label: 'Invoices', icon: 'invoices' });
     if (has('arc') && ctx.me.perms['arc.view_all']) items.push({ to: `${base}/arc`, label: 'Exterior', icon: 'arc' });
+    if (has('legal') && role === 'attorney') items.push({ to: `${base}/legal`, label: 'Legal', icon: 'legal' });
   }
   if (has('records')) items.push({ to: `${base}/records`, label: ['owner', 'tenant'].includes(role) ? 'Documents' : 'Records', icon: 'records' });
   items.push({ to: `${base}/account`, label: 'Account', icon: 'user' });
@@ -169,6 +173,13 @@ function HoaShell() {
             <Route path="calendar/:id/edit" element={<CalendarEdit />} />
           </>}
           {has('website') && <Route path="website" element={<Website />} />}
+          {has('quickbooks') && <Route path="quickbooks" element={<QuickBooks />} />}
+          {has('legal') && <>
+            <Route path="legal" element={<LegalHome />} />
+            <Route path="legal/log" element={<LegalLog />} />
+            <Route path="legal/security" element={<LegalSecurity />} />
+            <Route path="legal/:id" element={<LegalMatter />} />
+          </>}
           {has('records') && <>
             <Route path="records" element={<RecordsHome />} />
             <Route path="records/import" element={<ImportFiles />} />
