@@ -31,11 +31,11 @@ export default function Todos() {
   };
   const reopen = (t) => a.run(async () => { await api.post(`/api${base}/todos/${t.id}/reopen`, {}); reload(); });
   const remove = (t) => confirmAsk(`Delete "${t.title}"?`) && a.run(async () => { await api.post(`/api${base}/todos/${t.id}/delete`, {}); reload(); });
-  const add = (e) => {
+  const add = (e, notify = true) => {
     e.preventDefault();
     a.run(async () => {
-      await api.post(`/api${base}/todos`, f);
-      toast('Added. The people it is for were notified.');
+      await api.post(`/api${base}/todos`, { ...f, notify });
+      toast(notify ? 'Added. The people it is for were notified.' : 'Added. Nobody was notified.');
       setF({ title: '', owner: '', dueOn: '', audience: f.audience, detail: '' });
       setAdding(false);
       reload();
@@ -58,6 +58,7 @@ export default function Todos() {
           </Field>
           <Field label="Details (optional)"><textarea className="in" rows={3} maxLength={4000} value={f.detail} onChange={(e) => setF({ ...f, detail: e.target.value })} /></Field>
           <button className="btn block mt" disabled={a.busy}>Add and notify</button>
+          {data.canAddQuietly && <button type="button" className="btn secondary block mt" disabled={a.busy || !f.title.trim()} onClick={(e) => add(e, false)}>Add without notifying</button>}
           <button type="button" className="btn secondary block mt" onClick={() => setAdding(false)}>Cancel</button>
         </form>
       )}
