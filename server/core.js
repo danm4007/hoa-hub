@@ -230,6 +230,41 @@ function buildAuthRouter(modules) {
     res.json({ ok: true });
   }));
 
+  // Sign in with a link sent by email, for people who would rather not keep a password (such as the
+  // HOA's attorney). The link opens a page with a Sign in button: mail filters at firms open links to
+  // scan them, so opening the link alone must not use it up. Same answer whether or not the email exists.
+  r.post('/link', wrap(async (req, res) => {
+    const email = str(req.body.email, 190).toLowerCase();
+    const u = email && await db.one(`SELECT u.* FROM users u WHERE u.email=? AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.active=1)`, [email]);
+    if (u) {
+      const recent = await db.one('SELECT COUNT(*) AS n FROM login_links WHERE user_id=? AND created_at > UTC_TIMESTAMP() - INTERVAL 15 MINUTE', [u.id]);
+      if (recent.n < 3) {
+        const t = L.token(32);
+        await db.q('INSERT INTO login_links (user_id, token_hash, expires_at) VALUES (?,?, UTC_TIMESTAMP() + INTERVAL 15 MINUTE)', [u.id, require('./secretbox').hash(t)]);
+        await L.sendEmail(null, u.email, `Your ${config.appName} sign-in link`,
+          `Hi ${u.name},\n\nUse this link within 15 minutes to sign in. It works once:\n${config.baseUrl}/signin/${t}\n\nIf you did not ask for this, ignore this email. Nobody can sign in without the link.`);
+      }
+    }
+    res.json({ ok: true });
+  }));
+
+  r.post('/link/use', wrap(async (req, res) => {
+    const h = require('./secretbox').hash(String(req.body.token || ''));
+    const link = await db.tx(async (t) => {
+      const row = await t.one('SELECT * FROM login_links WHERE token_hash=? FOR UPDATE', [h]);
+      if (!row || row.used_at || L.fromSql(row.expires_at) < new Date()) return null;
+      await t.q('UPDATE login_links SET used_at=UTC_TIMESTAMP() WHERE id=?', [row.id]);
+      return row;
+    });
+    if (!link) fail(404, 'This sign-in link has expired or was already used. Ask for a new one.');
+    req.session.regenerate((err) => {
+      if (err) return res.status(500).json({ error: 'Could not sign in.' });
+      req.session.userId = link.user_id;
+      db.q('UPDATE users SET last_login_at=UTC_TIMESTAMP() WHERE id=?', [link.user_id]).catch(() => {});
+      res.json({ ok: true });
+    });
+  }));
+
   return r;
 }
 
@@ -368,7 +403,7 @@ function buildCoreRouter(modules) {
       files: await db.q('SELECT * FROM files WHERE association_id=?', [aid]),
       audit_log: await db.q('SELECT * FROM audit_log WHERE association_id=? ORDER BY id', [aid]),
     };
-    for (const m of modules) if (m.exportData) Object.assign(data, await m.exportData(aid));
+    for (const m of modules) if (m.exportData) Object.assign(data, await m.exportData(aid, req));
     const safe = (n) => String(n || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');
     const included = [], missing = [];
     for (const f of data.files) {
@@ -406,6 +441,7 @@ function buildCoreRouter(modules) {
       'data.json holds every record, the association settings and the enabled modules.',
       'files/ holds every included document, named <id>-<original name>.',
       'manifest.json lists how many records and files were expected, included and missing.',
+      'legal/ (when present) holds attorney-client privileged documents. Keep them with the board; they are not open to owner inspection.',
       '',
       'This is a records export for the association to keep and hand over. It is not a backup that restores',
       'the app automatically: sign-in passwords are not included, and moving to a new installation needs setup.',
@@ -416,6 +452,8 @@ function buildCoreRouter(modules) {
         ...missing.map((m) => `#${m.id}  ${m.name}${m.year ? `  (${m.year})` : ''}${m.module ? `  [${m.module}]` : ''}`)].join('\n') + '\n', { name: 'MISSING-FILES.txt' });
     }
     for (const f of included) zip.file(f.path, { name: f.zipPath });
+    // Modules that keep their files encrypted (Legal) add readable copies themselves, only for people allowed to see them.
+    for (const m of modules) if (m.exportBlobs) for (const blob of await m.exportBlobs(aid, req)) zip.append(blob.data, { name: blob.name });
     await zip.finalize();
   }));
 

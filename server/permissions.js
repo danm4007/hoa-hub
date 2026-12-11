@@ -41,6 +41,10 @@ const DEFAULTS = {
   'invoices.pay': FIN,
   'invoices.export': FIN,
   'invoices.post': ['bookkeeper', 'manager'], // mark entered in the accounting books
+  // QuickBooks Online: connect or disconnect the HOA's QuickBooks company (Intuit also requires a QuickBooks admin).
+  'quickbooks.connect': ['board:admin', 'bookkeeper'],
+  // Legal has no permission entries on purpose: only directors and the attorney get in, and that rule is fixed
+  // in server/modules/legal so a custom permission setting can never open it to anyone else.
   // Dues & delinquencies
   'dues.view': ['board', 'manager', 'bookkeeper', 'attorney'],
   'dues.report': FIN, // upload the delinquency report

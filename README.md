@@ -13,6 +13,16 @@ HOA-owned records, approvals and communication for boards, owners, tenants, mana
 Email (optional until set): `SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS SMTP_FROM`.
 In production `BASE_URL` must be the app's public https address (for example `https://app.ourhoaoffice.com`). Invitation and password-reset links are built from it, so the app refuses to start without a valid one.
 Sales-site leads: `LEADS_TO` (default danmarteen@gmail.com), `LEADS_ORIGINS` (extra allowed origins). Old app addresses to redirect: `OLD_APP_HOSTS`.
+Encryption: `ENCRYPTION_KEY`, a random string of at least 32 characters (for example the output of `openssl rand -base64 48`). Legal and QuickBooks need it in production. Set it once and keep a copy somewhere safe: if it is changed or lost, Legal messages and files and the QuickBooks connection can no longer be read.
+QuickBooks Online (optional): `QBO_CLIENT_ID QBO_CLIENT_SECRET` from the Intuit developer app, and `QBO_ENVIRONMENT` (`sandbox` or `production`, default sandbox). In the Intuit app, the redirect URI is `BASE_URL` + `/api/quickbooks/callback`.
+
+## Legal (board and attorney)
+A private section for directors and the association's attorney. Titles, messages, file names and files are encrypted with `ENCRYPTION_KEY`. Each visit needs a code from an authenticator app or a 6-digit code by email, which opens Legal for 12 hours. Notices and emails say only "New message in Legal". Every look and post is in a log that every member can read. Nothing is deleted automatically. Creator support access does not reach Legal, and custom permissions cannot open it to other roles. The records export includes Legal (decrypted, under `legal/`) only when a director or the attorney runs it.
+
+## QuickBooks Online
+The bookkeeper keeps entering bills in QuickBooks. Every 15 minutes, unpaid bills created after the connection come in as invoices (with the attached file) for the board to approve. The decision is written on the bill's private note in QuickBooks, and a bill paid in QuickBooks is marked paid here. If a bill's amount changes in QuickBooks before approval, earlier approvals stop counting. The bookkeeper or a board admin connects it under Invoices > QuickBooks Online; Intuit lets only a QuickBooks admin approve the connection.
+
+Sign-in links: on the sign-in page, "Email me a sign-in link" sends a one-time link that works for 15 minutes. Opening the link shows a Sign in button, so mail scanners that open links don't use it up.
 
 ## New HOA installation checklist
 1. `BASE_URL` is the HOA's public https address and the sign-in page loads there.

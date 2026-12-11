@@ -23,32 +23,60 @@ export function Login() {
   const { refresh } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [forgot, setForgot] = useState(false);
+  const [mode, setMode] = useState('password'); // password | forgot | link
   const [sent, setSent] = useState(false);
   const a = useAction();
+  const go = (m) => { setMode(m); setSent(false); a.setError(null); };
   const submit = (e) => {
     e.preventDefault();
     a.run(async () => {
-      if (forgot) { await api.post('/api/auth/forgot', { email }); setSent(true); }
+      if (mode === 'forgot') { await api.post('/api/auth/forgot', { email }); setSent(true); }
+      else if (mode === 'link') { await api.post('/api/auth/link', { email }); setSent(true); }
       else { await api.post('/api/auth/login', { email, password }); await refresh(); }
     });
   };
+  const heading = { password: 'Sign in', forgot: 'Reset your password', link: 'Sign in with an email link' }[mode];
   return (
     <div className="center-page">
       <Brand sub="Records, approvals and notices that belong to your HOA." />
       <form onSubmit={submit} className="card">
-        <h2 style={{ fontSize: 18 }}>{forgot ? 'Reset your password' : 'Sign in'}</h2>
+        <h2 style={{ fontSize: 18 }}>{heading}</h2>
         <Field label="Email"><input className="in" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-        {!forgot && <Field label="Password"><input className="in" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></Field>}
+        {mode === 'password' && <Field label="Password"><input className="in" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></Field>}
         <ErrorBox error={a.error} />
-        {sent ? <div className="note mt">If that email has an account, a reset link is on its way.</div> : null}
-        <button className="btn block mt" disabled={a.busy}>{forgot ? 'Send reset link' : 'Sign in'}</button>
+        {sent && mode === 'forgot' ? <div className="note mt">If that email has an account, a reset link is on its way.</div> : null}
+        {sent && mode === 'link' ? <div className="note mt">If that email has an account, a sign-in link is on its way. It works once, for 15 minutes.</div> : null}
+        <button className="btn block mt" disabled={a.busy}>{{ password: 'Sign in', forgot: 'Send reset link', link: 'Email me a sign-in link' }[mode]}</button>
         <p className="sub mt" style={{ textAlign: 'center' }}>
-          <button type="button" className="linkbtn" onClick={() => { setForgot(!forgot); setSent(false); a.setError(null); }}>{forgot ? 'Back to sign in' : 'Forgot password?'}</button>
+          {mode === 'password' ? (
+            <><button type="button" className="linkbtn" onClick={() => go('link')}>Email me a sign-in link</button> · <button type="button" className="linkbtn" onClick={() => go('forgot')}>Forgot password?</button></>
+          ) : <button type="button" className="linkbtn" onClick={() => go('password')}>Back to sign in</button>}
         </p>
       </form>
       <p className="sub mt" style={{ textAlign: 'center' }}>New here? Use the invitation link your board sent you.<br />Didn't receive it? Ask your board or manager to resend it, or email <a href="mailto:support@ourhoaoffice.com?subject=I%20didn%27t%20receive%20my%20invitation">support@ourhoaoffice.com</a>.</p>
       <AddToHome />
+      <Legal />
+    </div>
+  );
+}
+
+// Opening the emailed link shows this page; the link is used only when the person presses Sign in, because
+// mail filters open links to scan them.
+export function SignInLink() {
+  const { token } = useParams();
+  const { refresh } = useAuth();
+  const nav = useNavigate();
+  const a = useAction();
+  return (
+    <div className="center-page">
+      <Brand />
+      <div className="card">
+        <h2 style={{ fontSize: 18 }}>Sign in</h2>
+        <p className="sub">This link signs you in once.</p>
+        <ErrorBox error={a.error} />
+        <button className="btn block mt" disabled={a.busy} onClick={() => a.run(async () => { await api.post('/api/auth/link/use', { token }); await refresh(); nav('/', { replace: true }); })}>Sign in</button>
+        {a.error && <p className="sub mt" style={{ textAlign: 'center' }}><Link to="/login">Ask for a new link</Link></p>}
+      </div>
       <Legal />
     </div>
   );
