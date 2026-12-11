@@ -19,6 +19,8 @@ const DEFAULT_SETTINGS = () => ({
   // In-app unanimous written consent for architectural decisions is off unless the board turns it on
   // (after its attorney confirms it fits the HOA's documents and state law). Decisions are otherwise made at meetings.
   arc: { reviewDays: 15, writtenConsent: false },
+  // The same rule for lease and sale applications: decided at board meetings unless the board turns consent on.
+  leasing: { writtenConsent: false },
   creatorAccess: true, // the app's creator can sign in to help set up and fix this HOA; the board can turn this off
 });
 
@@ -70,7 +72,7 @@ function associationContext(modules) {
     if (!a) fail(404, 'HOA not found.');
     const saved = L.parseJson(a.settings, {});
     const def = DEFAULT_SETTINGS();
-    a.settings = { ...def, ...saved, dues: { ...def.dues, ...(saved.dues || {}) }, insurance: { ...def.insurance, ...(saved.insurance || {}) }, arc: { ...def.arc, ...(saved.arc || {}) } };
+    a.settings = { ...def, ...saved, dues: { ...def.dues, ...(saved.dues || {}) }, insurance: { ...def.insurance, ...(saved.insurance || {}) }, arc: { ...def.arc, ...(saved.arc || {}) }, leasing: { ...def.leasing, ...(saved.leasing || {}) } };
     a.enabled = L.parseJson(a.enabled_modules, modules.map((m) => m.key));
     // The app's creator can work in any HOA that has not switched creator support access off.
     const creator = L.isCreator(req.user) && a.settings.creatorAccess !== false;
@@ -470,7 +472,7 @@ function buildCoreRouter(modules) {
     const s = req.a.settings;
     res.json({
       name: req.a.name, timezone: req.a.timezone, invoiceRule: s.invoiceRule, parking: s.parking, projects: s.projects, meetings: s.meetings, dues: s.dues, insurance: s.insurance,
-      creatorAccess: s.creatorAccess !== false, isCreator: req.creator, arc: s.arc,
+      creatorAccess: s.creatorAccess !== false, isCreator: req.creator, arc: s.arc, leasing: s.leasing,
       lookupUrl: `${config.baseUrl}/lookup/${s.parking.lookupToken}`,
       modules: modules.map((m) => ({ key: m.key, name: m.name, enabled: req.a.enabled.includes(m.key) })),
       email: { configured: !!config.smtp.host, from: config.smtp.from.replace(/^.*<|>$/g, '') || null },
@@ -507,6 +509,7 @@ function buildCoreRouter(modules) {
     }
     if (b.insurance) s.insurance = { ...s.insurance, ownersRequired: !!b.insurance.ownersRequired, requirement: str(b.insurance.requirement, 1000) };
     if (b.arc) s.arc = { ...s.arc, reviewDays: Math.max(1, Math.min(60, Math.round(Number(b.arc.reviewDays) || 15))), ...(typeof b.arc.writtenConsent === 'boolean' ? { writtenConsent: b.arc.writtenConsent } : {}) };
+    if (b.leasing && typeof b.leasing.writtenConsent === 'boolean') s.leasing = { ...s.leasing, writtenConsent: b.leasing.writtenConsent };
     if (b.creatorAccess !== undefined && !!b.creatorAccess !== (s.creatorAccess !== false)) {
       s.creatorAccess = !!b.creatorAccess;
       await L.audit(req, s.creatorAccess ? 'creator.access.on' : 'creator.access.off', 'association', req.a.id);

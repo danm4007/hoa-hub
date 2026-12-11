@@ -64,6 +64,10 @@ const DEFAULTS = {
   'arc.view_all': STAFF,
   'arc.review': STAFF, // comment, ask for more information, recommend
   'arc.decide': ['board'], // approve or deny
+  // Lease and sale applications (new leases, renewals, home sales) sent to the board for approval
+  'leasing.view': STAFF,
+  'leasing.submit': STAFF, // enter an application with its papers or phone photos
+  'leasing.decide': ['board'], // record the board's decision, or vote where written consent is on
   // Resident reports (problems and complaints, with photos)
   'requests.submit': ['owner', 'tenant'],
   'requests.manage': STAFF, // see every report, reply, update the status
