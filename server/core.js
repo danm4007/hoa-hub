@@ -97,6 +97,15 @@ function associationContext(modules) {
   });
 }
 
+// Signs someone in on a brand-new session, so a session id planted before sign-in is never reused.
+function startSession(req, userId) {
+  return new Promise((resolve, reject) => req.session.regenerate((err) => {
+    if (err) return reject(err);
+    req.session.userId = userId;
+    resolve();
+  }));
+}
+
 function moduleGate(key) {
   return (req, res, next) => (req.a.enabled.includes(key) ? next() : res.status(404).json({ error: 'This feature is turned off for your HOA.' }));
 }
@@ -110,7 +119,9 @@ async function issueInvite({ assocId, assocName, inviterId, inviterName, email, 
   const link = `${config.baseUrl}/invite/${t}`;
   const mail = await L.sendEmail(assocId, email, `You're invited to ${assocName} on ${config.appName}`,
     `Hello${name ? ' ' + name : ''},\n\n${inviterName} invited you to join ${assocName} on ${config.appName} as ${ROLE_LABELS[role]}.\n\nAccept within 14 days:\n${link}\n`);
-  return { link, emailStatus: mail.status };
+  // The link goes back to the person who sent the invitation only when the email did not go out. Otherwise
+  // only the invited person gets it, so nobody can accept an invitation for an email address they don't own.
+  return { link: mail.status === 'sent' ? null : link, emailStatus: mail.status };
 }
 
 function buildAuthRouter(modules) {
@@ -133,13 +144,15 @@ function buildAuthRouter(modules) {
     const aid = await createAssociation({ name: hoaName, timezone: req.body.timezone, unitLabels: unitLabelsFrom(req.body.units) }, modules);
     const u = await db.q('INSERT INTO users (email, password_hash, name, email_consent, is_creator) VALUES (?,?,?,1,1)', [email, await bcrypt.hash(password, 11), name]);
     await db.q('INSERT INTO memberships (association_id, user_id, role, title, is_admin) VALUES (?,?,?,?,1)', [aid, u.insertId, 'board', str(req.body.title, 80) || 'President']);
-    req.session.userId = u.insertId;
     await db.q('INSERT INTO audit_log (association_id, user_id, action) VALUES (?,?,?)', [aid, u.insertId, 'setup']);
+    await startSession(req, u.insertId);
     res.json({ ok: true, associationId: aid });
   }));
 
   r.post('/login', wrap(async (req, res) => {
     const email = str(req.body.email, 190).toLowerCase();
+    L.limit(`login:${email}`, 10, 15 * 60 * 1000, 'Too many sign-in tries for this email. Wait 15 minutes, or use "Forgot password".');
+    L.limit(`login-ip:${req.ip}`, 50, 15 * 60 * 1000);
     const u = await db.one('SELECT * FROM users WHERE email=?', [email]);
     const ok = u && u.password_hash && (await bcrypt.compare(String(req.body.password || ''), u.password_hash));
     if (!ok) fail(401, 'That email and password do not match.');
@@ -206,12 +219,14 @@ function buildAuthRouter(modules) {
       [inv.association_id, user.id, inv.role, inv.title, inv.company, inv.unit_id, inv.is_admin]);
     await db.q('UPDATE invites SET accepted_at=UTC_TIMESTAMP() WHERE id=?', [inv.id]);
     await db.q('INSERT INTO audit_log (association_id, user_id, action, entity, entity_id) VALUES (?,?,?,?,?)', [inv.association_id, user.id, 'invite.accept', 'invite', inv.id]);
-    req.session.userId = user.id;
+    await startSession(req, user.id);
     res.json({ ok: true, associationId: inv.association_id });
   }));
 
   r.post('/forgot', wrap(async (req, res) => {
     const email = str(req.body.email, 190).toLowerCase();
+    L.limit(`forgot:${email}`, 3, 15 * 60 * 1000, 'A reset email was just sent. Check your inbox, or try again in 15 minutes.');
+    L.limit(`forgot-ip:${req.ip}`, 20, 15 * 60 * 1000);
     const u = await db.one('SELECT * FROM users WHERE email=?', [email]);
     if (u) {
       const t = L.token();
@@ -237,6 +252,7 @@ function buildAuthRouter(modules) {
   // scan them, so opening the link alone must not use it up. Same answer whether or not the email exists.
   r.post('/link', wrap(async (req, res) => {
     const email = str(req.body.email, 190).toLowerCase();
+    L.limit(`link-ip:${req.ip}`, 20, 15 * 60 * 1000);
     const u = email && await db.one(`SELECT u.* FROM users u WHERE u.email=? AND EXISTS (SELECT 1 FROM memberships m WHERE m.user_id=u.id AND m.active=1)`, [email]);
     if (u) {
       const recent = await db.one('SELECT COUNT(*) AS n FROM login_links WHERE user_id=? AND created_at > UTC_TIMESTAMP() - INTERVAL 15 MINUTE', [u.id]);
@@ -342,6 +358,8 @@ function buildCoreRouter(modules) {
       unitId = u.id;
     }
     if ((role === 'owner' || role === 'tenant') && !unitId) fail(400, 'Pick the unit for an owner or tenant.');
+    // A creator address that has no account yet can't be invited from an HOA: that account would open every HOA.
+    if (config.creatorEmails.includes(email) && !(await db.one('SELECT id FROM users WHERE email=?', [email]))) fail(400, 'That address can\'t be invited here.');
     const out = await issueInvite({ assocId: req.a.id, assocName: req.a.name, inviterId: req.user.id, inviterName: req.user.name, email, name: str(req.body.name, 120), role,
       title: str(req.body.title, 80), company: str(req.body.company, 120), unitId, isAdmin: role === 'board' && req.body.isAdmin });
     await L.audit(req, 'member.invite', 'invite', null, { email, role });
@@ -382,9 +400,7 @@ function buildCoreRouter(modules) {
     const fs = require('fs');
     const p = L.filePath(f);
     if (!fs.existsSync(p)) fail(404, 'The file is missing from storage.');
-    res.setHeader('Content-Type', f.mime || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.name)}`);
-    fs.createReadStream(p).pipe(res);
+    L.sendStoredFile(res, f, p, { download: !!req.query.download });
   }));
 
   // Full export: every record and every file, as a zip the HOA keeps. Every file is checked against storage

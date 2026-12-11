@@ -12,12 +12,19 @@ const CATEGORIES = ['Owner refund', 'Reimbursement', 'Transfer to reserves', 'Ta
 // Everyone who handles money hears about approvals and rejections.
 const MONEY_ROLES = ['manager', 'board', 'bookkeeper'];
 
-const csvCell = (v) => { const s = v == null ? '' : String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+// A cell starting with = + - @ would run as a formula in Excel, so it gets a leading apostrophe (numbers stay as they are).
+const csvCell = (v) => { let s = v == null ? '' : String(v); if (/^[=+\-@\t\r]/.test(s) && !/^-?\d+(\.\d+)?$/.test(s)) s = `'${s}`; return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const ymd = (v) => (v ? String(v).slice(0, 10) : '');
 
 // Some HOAs name who must approve (for example the President and the Treasurer). Stored in settings.invoiceApprovers.
 const requiredTitles = (req) => (Array.isArray(req.a.settings.invoiceApprovers) ? req.a.settings.invoiceApprovers : []).map((x) => String(x).trim()).filter(Boolean);
-const titleMatches = (title, want) => !!title && String(title).toLowerCase().includes(String(want).toLowerCase());
+// The title must name the office itself as a whole word: "Treasurer" or "President & Treasurer" count,
+// but not "Vice President" or "Assistant Treasurer".
+const titleMatches = (title, want) => {
+  const w = String(want || '').trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (!title || !w) return false;
+  return new RegExp(`(?<![a-z])(?<!(?:vice|assistant|asst\\.?|deputy|co)[\\s-]+)${w}(?![a-z])`, 'i').test(String(title));
+};
 // Is this signed-in director one of the people whose approval is required (or is there no named-approver rule)?
 function mayApprove(req) {
   const need = requiredTitles(req);

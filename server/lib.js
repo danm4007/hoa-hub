@@ -94,7 +94,7 @@ const upload = multer({
     },
     filename: (req, file, cb) => cb(null, token(18) + path.extname(file.originalname || '').slice(0, 10).toLowerCase()),
   }),
-  limits: { fileSize: config.maxUploadMb * 1024 * 1024 },
+  limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 20 },
 });
 // The calendar year of a date in the HOA's time zone.
 const yearIn = (date, tz) => Number(new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'America/New_York', year: 'numeric' }).format(date || new Date()));
@@ -114,6 +114,34 @@ async function saveFile(req, file, { folderId = null, module = null, visibility 
 async function purgeFileBytes(row) {
   try { fs.unlinkSync(filePath(row)); } catch { /* already gone */ }
 }
+// Sends a stored file. Only types a browser shows safely (PDF, common pictures, plain text) open in the
+// browser; anything else (HTML, SVG, scripts) downloads as plain bytes, so an uploaded file can never run
+// as a page on the app's or the community website's address. The sandbox policy is a second lock.
+const INLINE_TYPES = /^(application\/pdf|image\/(png|jpeg|gif|webp)|text\/plain)$/;
+function sendStoredFile(res, f, p, { download = false } = {}) {
+  const mime = String(f.mime || '').toLowerCase().split(';')[0].trim();
+  const inline = !download && INLINE_TYPES.test(mime);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', 'sandbox');
+  res.setHeader('Content-Type', inline ? mime : 'application/octet-stream');
+  res.setHeader('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(f.name || 'file')}`);
+  fs.createReadStream(p).pipe(res);
+}
+
+// Counts tries per key (for example a sign-in email or an IP address) in a sliding window, in memory.
+// Returns true when the limit is passed. Used to slow down password and code guessing.
+const tries = new Map();
+function tooMany(key, max, windowMs) {
+  const now = Date.now();
+  const list = (tries.get(key) || []).filter((t) => now - t < windowMs);
+  list.push(now); tries.set(key, list);
+  if (tries.size > 20000) for (const [k, v] of tries) if (!v.some((t) => now - t < windowMs)) tries.delete(k);
+  return list.length > max;
+}
+function limit(key, max, windowMs, message) {
+  if (tooMany(key, max, windowMs)) fail(429, message || 'Too many tries. Wait a few minutes and try again.');
+}
+
 function filePath(row) {
   const p = path.resolve(config.uploadDir, row.storage_key);
   if (!p.startsWith(path.resolve(config.uploadDir))) fail(400, 'Bad file path.');
@@ -141,4 +169,4 @@ function localToUtc(local, tz) {
 const fmtDateTime = (d, tz) => (d ? (d instanceof Date ? d : fromSql(d)).toLocaleString('en-US', { timeZone: tz, weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '');
 const fmtDate = (d, tz) => (d ? (d instanceof Date ? d : fromSql(d)).toLocaleDateString('en-US', { timeZone: tz, month: 'short', day: 'numeric', year: 'numeric' }) : '');
 
-module.exports = { HttpError, fail, wrap, token, parseJson, toCents, money, str, audit, isCreator, notifyRoles, notifyUser, sendEmail, upload, saveFile, yearIn, purgeFileBytes, filePath, fromSql, iso, sqlDate, localToUtc, fmtDateTime, fmtDate };
+module.exports = { HttpError, fail, wrap, token, parseJson, toCents, money, str, audit, isCreator, notifyRoles, notifyUser, sendEmail, upload, saveFile, yearIn, purgeFileBytes, filePath, sendStoredFile, tooMany, limit, fromSql, iso, sqlDate, localToUtc, fmtDateTime, fmtDate };

@@ -72,10 +72,11 @@ function summary(x) {
 
 // Records the board's decision on the application and tells the board and management.
 async function finalize(req, x, approved, note, f) {
-  await db.q(`UPDATE lease_applications SET status=?, decision=?, decision_note=?, decided_by=?, decided_at=UTC_TIMESTAMP(),
-      decided_via=?, meeting_id=?, meeting_date=?, votes_for=?, votes_against=?, votes_abstain=?, for_meeting=0 WHERE id=?`,
+  const done = await db.q(`UPDATE lease_applications SET status=?, decision=?, decision_note=?, decided_by=?, decided_at=UTC_TIMESTAMP(),
+      decided_via=?, meeting_id=?, meeting_date=?, votes_for=?, votes_against=?, votes_abstain=?, for_meeting=0 WHERE id=? AND status='submitted'`,
     [approved ? 'approved' : 'denied', approved ? 'approved' : 'denied', note || null, req.user.id, f.via, f.meetingId || null, f.meetingDate || null,
       f.votesFor, f.votesAgainst, f.votesAbstain || 0, x.id]);
+  if (!done.affectedRows) fail(409, 'This application was already decided.');
   await addEvent(x.id, req.user.id, `${approved ? 'Approved' : 'Denied'} by the board. ${f.how}${note ? `\n${approved ? 'Conditions' : 'Reason'}: ${note}` : ''}`);
   await L.audit(req, approved ? 'leasing.approve' : 'leasing.deny', 'lease_application', x.id, { kind: x.kind, via: f.via, votesFor: f.votesFor, votesAgainst: f.votesAgainst });
   await L.notifyRoles(req.a.id, ['board', 'manager'], `${KINDS[x.kind]} ${approved ? 'approved' : 'denied'}: ${x.property_address}`, `/leasing/${x.id}`, f.how, req.user.id);

@@ -16,7 +16,7 @@ const cfg = module.exports = {
   port: Number(env.PORT || 3000),
   appName: env.APP_NAME || 'Our HOA Office',
   baseUrl: (env.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''),
-  sessionSecret: env.SESSION_SECRET || 'dev-only-secret-change-me',
+  sessionSecret: env.SESSION_SECRET || (env.NODE_ENV === 'production' ? '' : 'dev-only-secret-change-me'),
   cronSecret: env.CRON_SECRET || '',
   // Emails of the app's creator(s), comma separated. When set, only these accounts are creators.
   // When empty, the account that ran first-time setup (marked in the database) is the creator.

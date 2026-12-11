@@ -44,7 +44,7 @@ export default function Creator() {
       {done && (
         <div className="card mt" style={{ borderColor: '#86EFAC', background: '#F0FDF4' }}>
           <b>HOA created.</b> {done.emailStatus === 'sent' ? 'The invitation was emailed.' : 'Email is not set up here, so send them this link yourself:'}
-          <div className="small" style={{ wordBreak: 'break-all', marginTop: 6 }}><a href={done.link}>{done.link}</a></div>
+          {done.link && <div className="small" style={{ wordBreak: 'break-all', marginTop: 6 }}><a href={done.link}>{done.link}</a></div>}
         </div>
       )}
     </Page>

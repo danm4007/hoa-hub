@@ -31,7 +31,7 @@ export function QuickBooks() {
             {!data.configured ? (
               <div className="sub">QuickBooks isn't set up on the server yet. Whoever runs the app adds QBO_CLIENT_ID, QBO_CLIENT_SECRET and QBO_ENVIRONMENT in the hosting settings, with {data.redirectUri} as the redirect URI in the Intuit developer app.</div>
             ) : !data.encryptionReady ? (
-              <div className="sub">QuickBooks also needs ENCRYPTION_KEY set in the hosting settings, so the connection is stored encrypted.</div>
+              <div className="sub">QuickBooks needs ENCRYPTION_KEY in the hosting settings, a random value of at least 32 characters, so the connection is stored encrypted. If it is already there, it is too short.</div>
             ) : c ? (
               <>
                 <div className="wrap"><b>{c.company || 'QuickBooks company'}</b>{c.sandbox && <Badge level="warn">Sandbox (test)</Badge>}{c.lastError ? <Badge level="bad">Needs attention</Badge> : <Badge level="ok">Connected</Badge>}</div>

@@ -326,9 +326,7 @@ ${withFiles.length ? withFiles.map((d) => `<h3 style="margin-top:18px">${esc(d.f
     }
     const p = L.filePath(f);
     if (!fs.existsSync(p)) return next();
-    res.setHeader('Content-Type', f.mime || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`);
-    fs.createReadStream(p).pipe(res);
+    L.sendStoredFile(res, f, p);
   }));
   // The top photo and the logo.
   for (const [path, col] of [['/photo', 'photo_file_id'], ['/logo', 'logo_file_id']]) {

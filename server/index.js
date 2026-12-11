@@ -7,10 +7,12 @@ const config = require('./config');
 const db = require('./db');
 const modules = require('./modules');
 const core = require('./core');
+const L = require('./lib');
 
 async function main() {
   const badBase = config.checkBaseUrl();
   if (badBase) throw new Error(badBase);
+  if (config.isProd && !config.sessionSecret) throw new Error('SESSION_SECRET is not set. Add a long random value in the hosting settings, then restart.');
   await require('./copydb')();
   const applied = await db.migrate(modules);
   if (applied.length) console.log('Applied migrations:', applied.join(', '));
@@ -23,6 +25,7 @@ async function main() {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    if (config.isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     next();
   });
 
@@ -67,7 +70,9 @@ async function main() {
     try { originHost = new URL(origin).host; } catch { originHost = ''; }
     const ownHost = req.get('x-forwarded-host') || req.get('host') || '';
     const sameSite = originHost && ownHost.split(',')[0].trim().toLowerCase() === originHost.toLowerCase();
-    if (origin && config.isProd && !config.baseUrl.startsWith(origin) && !sameSite) return res.status(403).json({ error: 'Blocked request.' });
+    let baseOrigin = '';
+    try { baseOrigin = new URL(config.baseUrl).origin; } catch { baseOrigin = ''; }
+    if (origin && config.isProd && origin !== baseOrigin && !sameSite) return res.status(403).json({ error: 'Blocked request.' });
     next();
   });
 
@@ -135,7 +140,9 @@ async function main() {
   app.use((err, req, res, next) => {
     const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
     if (status >= 500) console.error(err);
-    res.status(status).json({ error: status >= 500 ? 'Something went wrong. Please try again.' : err.message });
+    // Messages the app wrote itself (for example "needs ENCRYPTION_KEY") are shown; unexpected errors are not.
+    const own = err instanceof L.HttpError;
+    res.status(status).json({ error: status >= 500 && !own ? 'Something went wrong. Please try again.' : err.message });
   });
 
   app.listen(config.port, () => console.log(`${config.appName} listening on ${config.port}`));
