@@ -75,6 +75,7 @@ export default function Website() {
         {data.canEditDomains && <>
           <Field label="Website address" hint="For example whitemarsh.ourhoaoffice.com. Add the HOA's own domain too, separated by a comma, once it points here."><input className="in" value={v.domains} onChange={(e) => set('domains', e.target.value)} placeholder="whitemarsh.ourhoaoffice.com" /></Field>
           <label className="check"><input type="checkbox" checked={!!v.enabled} onChange={(e) => set('enabled', e.target.checked)} /><span>The website is on</span></label>
+          <Field label="Google Analytics measurement ID (optional)" hint="Counts visits to this website in your HOA's own Google Analytics. It starts with G-. Leave it empty for no Analytics."><input className="in" value={v.analyticsId || ''} onChange={(e) => set('analyticsId', e.target.value)} placeholder="G-AB12CD34EF" autoCapitalize="characters" spellCheck={false} /></Field>
           <label className="check"><input type="checkbox" checked={!!v.showProjects} onChange={(e) => set('showProjects', e.target.checked)} /><span>Show current projects on the website (name, description and status from Projects; never quotes or costs)</span></label>
         </>}
         <button className="btn block mt" disabled={a.busy}>Save website content</button>

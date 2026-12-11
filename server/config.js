@@ -41,6 +41,18 @@ const cfg = module.exports = {
   },
 };
 
+// Google Analytics for the app (page views only; see client/src/analytics.js). GA_MEASUREMENT_ID sets it,
+// and GA_MEASUREMENT_ID=off turns it off. Without it, only the app at app.ourhoaoffice.com reports, to
+// Our HOA Office's own Analytics, so a copy an HOA runs on its own hosting never sends anything unless it sets its own ID.
+cfg.analyticsId = (() => {
+  const v = String(env.GA_MEASUREMENT_ID || '').trim().toUpperCase();
+  if (v === 'OFF') return '';
+  if (/^G-[A-Z0-9]{4,20}$/.test(v)) return v;
+  let host = '';
+  try { host = new URL(cfg.baseUrl).hostname.toLowerCase(); } catch { host = ''; }
+  return host === 'app.ourhoaoffice.com' ? 'G-NS5GXGKCN4' : '';
+})();
+
 // Invitation and password-reset emails build their links from BASE_URL. In production it must be the app's
 // public https address, or those links would point somewhere owners can't reach.
 cfg.checkBaseUrl = function checkBaseUrl(url = cfg.baseUrl, isProd = cfg.isProd) {

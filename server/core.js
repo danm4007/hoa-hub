@@ -179,7 +179,7 @@ function buildAuthRouter(modules) {
         byAssoc[x.id] = { id: x.id, name: x.name, role: 'board', roleLabel: 'Creator', title: 'Creator', unit: null };
       }
     }
-    res.json({ user: publicUser(req.user), associations: Object.values(byAssoc) });
+    res.json({ user: publicUser(req.user), associations: Object.values(byAssoc), analyticsId: config.analyticsId || null });
   }));
 
   r.post('/me', requireUser, wrap(async (req, res) => {

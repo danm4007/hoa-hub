@@ -23,6 +23,7 @@ import { RecordsHome, RecordsFolder } from './pages/Records';
 import { Members, Settings, Account, Activity } from './pages/Admin';
 import { LegalHome, LegalMatter, LegalLog, LegalSecurity } from './pages/Legal';
 import { QuickBooks } from './pages/QuickBooks';
+import { useAnalytics } from './analytics';
 
 export default function App() {
   const [me, setMe] = useState(undefined); // undefined = loading, null = signed out
@@ -30,6 +31,7 @@ export default function App() {
     try { setMe(await api.get('/api/auth/me')); } catch { setMe(null); }
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
+  useAnalytics(me && me.analyticsId);
   useEffect(() => {
     const out = () => setMe(null);
     window.addEventListener('hoahub:signedout', out);
